@@ -55,7 +55,7 @@ Download the binary for your platform from [Releases](https://github.com/bluelig
 ### 🛠️ Build from Source
 
 **Requirements:**
-- Go 1.24.4
+- Go 1.26.11 or later
 - Node.js 18+
 - pnpm
 

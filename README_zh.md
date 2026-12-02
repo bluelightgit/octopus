@@ -55,7 +55,7 @@ docker compose up -d
 ### 🛠️ 源码运行
 
 **环境要求：**
-- Go 1.24.4
+- Go 1.26.11 或更高版本
 - Node.js 18+
 - pnpm
 

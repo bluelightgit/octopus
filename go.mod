@@ -1,6 +1,6 @@
 module github.com/bluelightgit/octopus
 
-go 1.24.4
+go 1.26.11
 
 require (
 	github.com/cespare/xxhash/v2 v2.3.0
@@ -22,6 +22,7 @@ require (
 	gorm.io/driver/postgres v1.6.0
 	gorm.io/gorm v1.31.1
 )
+
 require (
 	filippo.io/edwards25519 v1.1.0 // indirect
 	github.com/bytedance/gopkg v0.1.3 // indirect
