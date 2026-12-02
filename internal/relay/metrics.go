@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/bluelightgit/octopus/internal/body"
@@ -55,7 +56,7 @@ type RelayMetrics struct {
 
 	requestBodyCapture  *body.Capture
 	responseBodyCapture *body.Capture
-	skipBodyCapture     bool
+	skipBodyCapture     atomic.Bool
 
 	// 统计指标
 	ActualModel string
@@ -72,10 +73,10 @@ func newRelayMetrics(apiKeyID int, requestModel string, req *transformerModel.In
 		RequestModel:       requestModel,
 		StartTime:          time.Now(),
 		InternalRequest:    req,
-		skipBodyCapture:    skipBodyCapture,
 		UpstreamEventTypes: make([]string, 0, 8),
 		ExecutionTrace:     make([]string, 0, 16),
 	}
+	m.skipBodyCapture.Store(skipBodyCapture)
 	if req != nil && len(req.RawRequest) > 0 {
 		m.SetClientRequestBody(req.RawRequest)
 	}
@@ -83,7 +84,7 @@ func newRelayMetrics(apiKeyID int, requestModel string, req *transformerModel.In
 }
 
 func (m *RelayMetrics) relayLogError(err error) string {
-	if !m.skipBodyCapture {
+	if !m.skipBodyCapture.Load() {
 		return err.Error()
 	}
 	var upstreamStatus upstreamHTTPError
@@ -186,7 +187,7 @@ func (m *RelayMetrics) SetFailureStage(stage string) {
 }
 
 func (m *RelayMetrics) SetClientRequestBody(body []byte) {
-	if m == nil || m.skipBodyCapture {
+	if m == nil || m.skipBodyCapture.Load() {
 		return
 	}
 	if m.requestBodyCapture != nil {
@@ -198,7 +199,7 @@ func (m *RelayMetrics) SetClientRequestBody(body []byte) {
 }
 
 func (m *RelayMetrics) SetClientResponseBody(body []byte) {
-	if m == nil || m.skipBodyCapture {
+	if m == nil || m.skipBodyCapture.Load() {
 		return
 	}
 	if m.responseBodyCapture != nil {
@@ -210,7 +211,7 @@ func (m *RelayMetrics) SetClientResponseBody(body []byte) {
 }
 
 func (m *RelayMetrics) AppendClientResponseChunk(chunk []byte) {
-	if m == nil || m.skipBodyCapture {
+	if m == nil || m.skipBodyCapture.Load() {
 		return
 	}
 	if len(chunk) == 0 {
@@ -263,7 +264,7 @@ func (m *RelayMetrics) SetInternalResponse(resp *transformerModel.InternalLLMRes
 	usage := resp.Usage
 	m.Stats.InputToken = usage.PromptTokens
 	m.Stats.OutputToken = usage.CompletionTokens
-	if m.skipBodyCapture {
+	if m.skipBodyCapture.Load() {
 		return
 	}
 
@@ -337,7 +338,8 @@ func (m *RelayMetrics) saveLog(ctx context.Context, err error, duration time.Dur
 	if actualModel == "" {
 		actualModel = m.RequestModel
 	}
-	isStreamRequest := m.InternalRequest != nil && m.InternalRequest.Stream != nil && *m.InternalRequest.Stream
+	isStreamRequest := m.InternalRequest != nil && m.InternalRequest.Stream != nil && *m.InternalRequest.Stream ||
+		m.skipBodyCapture.Load() && m.ClientChunkCount > 0
 
 	relayLog := model.RelayLog{
 		Time:             m.StartTime.Unix(),
@@ -389,6 +391,12 @@ func (m *RelayMetrics) saveLog(ctx context.Context, err error, duration time.Dur
 	relayLog.InputTokens = int(m.Stats.InputToken)
 	relayLog.OutputTokens = int(m.Stats.OutputToken)
 	relayLog.Cost = m.Stats.InputCost + m.Stats.OutputCost
+	if m.skipBodyCapture.Load() {
+		m.requestBodyCapture.Discard()
+		m.responseBodyCapture.Discard()
+		m.requestBodyCapture = nil
+		m.responseBodyCapture = nil
+	}
 
 	// 请求内容（优先 client 原始内容）。大 body 的完整内容由 capture
 	// 外置，SQLite 中只保留精确前缀和可下载引用。

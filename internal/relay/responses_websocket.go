@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/bluelightgit/octopus/internal/helper"
@@ -30,23 +29,26 @@ const (
 )
 
 type responsesWebsocketSession struct {
-	groupID           int
-	channelGrantID    int
-	channel           *dbmodel.Channel
-	usedKey           dbmodel.ChannelKey
-	selectedBaseURL   string
-	upstreamConn      *websocket.Conn
-	upstreamModel     string
-	maxLifetime       time.Duration
-	responsesStateful *responsesStatefulRequestContext
-	iter              *balancer.Iterator
-	span              *balancer.AttemptSpan
+	groupID            int
+	channelGrantID     int
+	channel            *dbmodel.Channel
+	usedKey            dbmodel.ChannelKey
+	selectedBaseURL    string
+	upstreamConn       *websocket.Conn
+	upstreamModel      string
+	maxLifetime        time.Duration
+	responsesStateful  *responsesStatefulRequestContext
+	prepareClientFrame func(int, []byte) ([]byte, error)
+	iter               *balancer.Iterator
+	span               *balancer.AttemptSpan
 }
 
 type responsesWebsocketRelayIOError struct {
 	Op  string
 	Err error
 }
+
+type websocketClientFrameRejection struct{ error }
 
 func (e *responsesWebsocketRelayIOError) Error() string {
 	if e == nil {
@@ -79,7 +81,8 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	if internalRequest != nil {
 		requestModel = internalRequest.Model
 	}
-	metrics := NewRelayMetrics(apiKeyID, requestModel, internalRequest)
+	usesImageTool := err == nil && responsesRequestUsesImageTool(firstPayload)
+	metrics := newRelayMetrics(apiKeyID, requestModel, internalRequest, usesImageTool)
 	if len(firstPayload) > 0 {
 		metrics.SetClientRequestBody(firstPayload)
 	}
@@ -121,6 +124,24 @@ func HandleResponsesWebsocket(c *gin.Context) {
 		writeWebsocketClose(clientConn, websocket.ClosePolicyViolation, err.Error())
 		return
 	}
+	mediaLimit, maxCost := c.GetInt("media_daily_limit"), c.GetFloat64("api_key_max_cost")
+	requestContext := c.Request.Context()
+	validateMedia := func() error {
+		status, message := mediaRequestQuotaError(requestContext, apiKeyID, mediaLimit, maxCost)
+		if status != 0 {
+			return errors.New(message)
+		}
+		metrics.skipBodyCapture.Store(true)
+		return nil
+	}
+	if usesImageTool {
+		if err := validateMedia(); err != nil {
+			metrics.RecordExecutionTrace("ws_reject: media_quota")
+			metrics.Save(requestContext, false, err, nil)
+			writeWebsocketClose(clientConn, websocket.ClosePolicyViolation, err.Error())
+			return
+		}
+	}
 
 	responsesStateful := buildResponsesStatefulRequestContext(group, apiKeyID, requestModel, internalRequest)
 	if responsesStateful != nil {
@@ -140,6 +161,17 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	}
 	defer session.upstreamConn.Close()
 	metrics.ActualModel = session.upstreamModel
+	session.prepareClientFrame = func(messageType int, payload []byte) ([]byte, error) {
+		if messageType != websocket.TextMessage || detectResponsesWebsocketEventType(payload) != "response.create" {
+			return payload, nil
+		}
+		if responsesRequestUsesImageTool(payload) {
+			if err := validateMedia(); err != nil {
+				return nil, err
+			}
+		}
+		return rewriteResponsesWebsocketCreatePayload(payload, session.upstreamModel), nil
+	}
 
 	metrics.RecordExecutionTrace(fmt.Sprintf("ws_connected: channel=%s upstream_model=%s base_url=%s key_id=%d lifetime=%s", session.channel.Name, session.upstreamModel, normalizeAffinityBaseURL(session.selectedBaseURL), session.usedKey.ID, formatRelayTimeout(session.maxLifetime)))
 
@@ -160,13 +192,20 @@ func HandleResponsesWebsocket(c *gin.Context) {
 
 	err = proxyResponsesWebsocket(clientConn, session, metrics)
 	if err != nil {
-		session.span.End(dbmodel.AttemptFailed, http.StatusSwitchingProtocols, err.Error())
+		var rejection websocketClientFrameRejection
+		if errors.As(err, &rejection) {
+			session.span.End(dbmodel.AttemptSuccess, http.StatusSwitchingProtocols, "")
+			metrics.RecordExecutionTrace("ws_reject: media_quota")
+			metrics.Save(c.Request.Context(), false, err, session.iter.Attempts())
+			return
+		}
+		session.span.End(dbmodel.AttemptFailed, http.StatusSwitchingProtocols, metrics.relayLogError(err))
 		balancer.RecordFailure(session.channel.ID, session.usedKey.ID, session.iter.CircuitModel())
 		op.StatsChannelUpdate(session.channel.ID, dbmodel.StatsMetrics{RequestFailed: 1})
 		session.usedKey.StatusCode = http.StatusSwitchingProtocols
 		session.usedKey.LastUseTimeStamp = time.Now().Unix()
 		op.ChannelKeyUpdate(session.usedKey, 0)
-		metrics.RecordExecutionTrace(fmt.Sprintf("ws_proxy_failed: %s", err.Error()))
+		metrics.RecordExecutionTrace(fmt.Sprintf("ws_proxy_failed: %s", metrics.relayLogError(err)))
 		metrics.Save(c.Request.Context(), false, err, session.iter.Attempts())
 		return
 	}
@@ -427,7 +466,38 @@ func proxyResponsesWebsocket(clientConn *websocket.Conn, session *responsesWebso
 	if clientConn == nil || session == nil || session.upstreamConn == nil {
 		return fmt.Errorf("websocket connection is nil")
 	}
-	upstreamConn := session.upstreamConn
+	result := proxyWebsocketFrames(context.Background(), clientConn, session.upstreamConn, session.maxLifetime, session.prepareClientFrame, func(messageType int, payload []byte) {
+		if metrics == nil {
+			return
+		}
+		if messageType == websocket.TextMessage {
+			eventType := detectResponsesWebsocketEventType(payload)
+			if strings.HasPrefix(eventType, "response.image_generation_call.") {
+				metrics.skipBodyCapture.Store(true)
+			}
+			metrics.RecordUpstreamEventType(eventType)
+			if session.responsesStateful != nil {
+				observeResponsesAffinityFromPayload(session.groupID, metrics.RequestModel, session.responsesStateful, payload)
+			}
+			if isResponsesWebsocketTerminalEvent(eventType) {
+				metrics.MarkTerminalSeen()
+			}
+		}
+		now := time.Now()
+		metrics.RecordUpstreamEvent(now)
+		metrics.RecordClientChunk(now, payload)
+		metrics.SetFirstTokenTime(now)
+	})
+	return evaluateResponsesWebsocketProxyResult(result.source, result.err, metrics, result.lifetimeReached)
+}
+
+type websocketProxyResult struct {
+	source          string
+	err             error
+	lifetimeReached bool
+}
+
+func proxyWebsocketFrames(ctx context.Context, clientConn, upstreamConn *websocket.Conn, maxLifetime time.Duration, prepareClientFrame func(int, []byte) ([]byte, error), observeUpstreamFrame func(int, []byte)) websocketProxyResult {
 
 	applyResponsesWebsocketReadDeadline(clientConn)
 	applyResponsesWebsocketReadDeadline(upstreamConn)
@@ -440,35 +510,14 @@ func proxyResponsesWebsocket(clientConn *websocket.Conn, session *responsesWebso
 		return nil
 	})
 
-	type websocketRelayResult struct {
-		source string
-		err    error
-	}
-
-	resultCh := make(chan websocketRelayResult, 2)
+	resultCh := make(chan websocketProxyResult, 2)
 	go func() {
-		resultCh <- websocketRelayResult{source: "client_to_upstream", err: relayWebsocketMessages(clientConn, upstreamConn, nil)}
+		resultCh <- websocketProxyResult{source: "client_to_upstream", err: relayWebsocketMessages(clientConn, upstreamConn, prepareClientFrame)}
 	}()
 	go func() {
-		resultCh <- websocketRelayResult{source: "upstream_to_client", err: relayWebsocketMessages(upstreamConn, clientConn, func(messageType int, payload []byte) {
-			now := time.Now()
-			if metrics != nil {
-				metrics.RecordUpstreamEvent(now)
-				metrics.RecordClientChunk(now, payload)
-				if metrics.FirstTokenTime.IsZero() {
-					metrics.SetFirstTokenTime(now)
-				}
-				if messageType == websocket.TextMessage {
-					eventType := detectResponsesWebsocketEventType(payload)
-					metrics.RecordUpstreamEventType(eventType)
-					if session.responsesStateful != nil {
-						observeResponsesAffinityFromPayload(session.groupID, metrics.RequestModel, session.responsesStateful, payload)
-					}
-					if isResponsesWebsocketTerminalEvent(eventType) {
-						metrics.MarkTerminalSeen()
-					}
-				}
-			}
+		resultCh <- websocketProxyResult{source: "upstream_to_client", err: relayWebsocketMessages(upstreamConn, clientConn, func(messageType int, payload []byte) ([]byte, error) {
+			observeUpstreamFrame(messageType, payload)
+			return payload, nil
 		})}
 	}()
 
@@ -487,47 +536,58 @@ func proxyResponsesWebsocket(clientConn *websocket.Conn, session *responsesWebso
 		}()
 	}
 
-	var lifetimeReached atomic.Bool
-	var lifetimeTimer *time.Timer
-	if session.maxLifetime > 0 {
-		lifetimeTimer = time.AfterFunc(session.maxLifetime, func() {
-			lifetimeReached.Store(true)
-			reason := fmt.Sprintf("responses websocket max lifetime reached after %s", formatRelayTimeout(session.maxLifetime))
-			writeWebsocketClose(clientConn, websocket.CloseGoingAway, reason)
-			writeWebsocketClose(upstreamConn, websocket.CloseGoingAway, reason)
-			_ = clientConn.Close()
-			_ = upstreamConn.Close()
-		})
+	var lifetime <-chan time.Time
+	if maxLifetime > 0 {
+		timer := time.NewTimer(maxLifetime)
+		defer timer.Stop()
+		lifetime = timer.C
 	}
 
-	firstResult := <-resultCh
-	if lifetimeTimer != nil {
-		lifetimeTimer.Stop()
+	var result websocketProxyResult
+	remaining := 2
+	select {
+	case result = <-resultCh:
+		remaining--
+	case <-lifetime:
+		result.lifetimeReached = true
+		reason := fmt.Sprintf("websocket max lifetime reached after %s", formatRelayTimeout(maxLifetime))
+		writeWebsocketClose(clientConn, websocket.CloseGoingAway, reason)
+		writeWebsocketClose(upstreamConn, websocket.CloseGoingAway, reason)
+	case <-ctx.Done():
+		result.err = ctx.Err()
+		writeWebsocketClose(upstreamConn, websocket.CloseGoingAway, "client disconnected")
 	}
 	if stopPing != nil {
 		close(stopPing)
 	}
 	_ = clientConn.Close()
 	_ = upstreamConn.Close()
-	<-resultCh
+	for range remaining {
+		<-resultCh
+	}
 	if stopPing != nil {
 		pingWG.Wait()
 	}
-	return evaluateResponsesWebsocketProxyResult(firstResult.source, firstResult.err, metrics, lifetimeReached.Load())
+	return result
 }
 
-func relayWebsocketMessages(src, dst *websocket.Conn, beforeWrite func(messageType int, payload []byte)) error {
+func relayWebsocketMessages(src, dst *websocket.Conn, beforeWrite func(messageType int, payload []byte) ([]byte, error)) error {
 	for {
 		messageType, payload, err := src.ReadMessage()
 		if err != nil {
-			if closeErr, ok := err.(*websocket.CloseError); ok {
+			if closeErr, ok := err.(*websocket.CloseError); ok && closeErr.Code != websocket.CloseAbnormalClosure {
 				writeWebsocketClose(dst, closeErr.Code, closeErr.Text)
 			}
 			return &responsesWebsocketRelayIOError{Op: "read", Err: normalizeResponsesWebsocketReadError(err)}
 		}
 		applyResponsesWebsocketReadDeadline(src)
 		if beforeWrite != nil {
-			beforeWrite(messageType, payload)
+			payload, err = beforeWrite(messageType, payload)
+			if err != nil {
+				writeWebsocketClose(src, websocket.ClosePolicyViolation, err.Error())
+				writeWebsocketClose(dst, websocket.CloseNormalClosure, "")
+				return websocketClientFrameRejection{err}
+			}
 		}
 		if err := writeResponsesWebsocketMessage(dst, messageType, payload); err != nil {
 			return &responsesWebsocketRelayIOError{Op: "write", Err: err}

@@ -112,6 +112,13 @@ func TestOpenAIMediaRoutesAuthenticateAndForwardMultipart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	realtime := httptest.NewRecorder()
+	realtimeRequest := httptest.NewRequest(http.MethodGet, "/v1/realtime", nil)
+	realtimeRequest.Header.Set("Authorization", "Bearer "+apiKey.APIKey)
+	engine.ServeHTTP(realtime, realtimeRequest)
+	if realtime.Code != http.StatusUpgradeRequired {
+		t.Fatalf("expected Realtime route to require a WebSocket upgrade, got %d", realtime.Code)
+	}
 	call := func(path, bearer string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(payload.Bytes()))
 		req.Header.Set("Content-Type", form.FormDataContentType())

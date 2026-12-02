@@ -472,7 +472,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 		ra.collectResponse()
 	}
 	nonRetryable := ra.shouldStopCrossRouteRetry(fwdErr)
-	if ra.metrics.skipBodyCapture && !mediaRejectedBeforeProcessing(statusCode) {
+	if ra.metrics.skipBodyCapture.Load() && !mediaRejectedBeforeProcessing(statusCode) {
 		nonRetryable = true
 	}
 	return attemptResult{

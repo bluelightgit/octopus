@@ -339,6 +339,23 @@ Groups aggregate multiple channels into a unified external model name.
 - `same_protocol_only` only allows same-protocol channels and returns `400` when none match
 - `allow_cross_protocol` keeps the previous behavior and allows mixed-protocol routing immediately
 
+### OpenAI Platform images, transcription, and realtime voice
+
+1. Open **Channels → Create or Edit → API Key**, enter `https://api.openai.com/v1` as the base URL, and save the OpenAI project key as a channel key.
+2. Open **Model Grants** for the channel, then choose a saved channel key, the upstream model ID available to your project, and the protocol below. Create separate grants for image generation and image editing when the same model serves both.
+3. Add the grants to a group. Clients use the group name as `model`. When a channel has several keys, add each grant separately to set its own priority or weight.
+4. In **Settings → API Key**, create an Octopus key and set its allowed groups and daily media limit. Send this key as `Authorization: Bearer <Octopus key>`.
+
+| Grant protocol | Endpoint | Request format |
+| --- | --- | --- |
+| OpenAI Image Generation | `POST /v1/images/generations` | JSON with optional SSE previews |
+| OpenAI Image Edit | `POST /v1/images/edits` | JSON or `multipart/form-data` with optional SSE previews |
+| OpenAI Audio Transcription | `POST /v1/audio/transcriptions` | `multipart/form-data`, with a 25 MiB audio file limit |
+| OpenAI Responses | `POST /v1/responses` | `image_generation` tool with optional SSE previews |
+| OpenAI Realtime WebSocket | `GET /v1/realtime?model=<group name>` | Server-to-server WebSocket with Bearer authentication |
+
+Media limits are counted per Octopus key and UTC day. A Realtime handshake uses one request from that limit, and all subsequent frames use the same grant. Keys with a Max Cost require a positive daily media limit. Logs retain available usage metadata and omit media bodies. Refer to OpenAI project billing for media costs.
+
 ---
 
 ### 💰 Price Management

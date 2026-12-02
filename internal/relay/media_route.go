@@ -97,20 +97,25 @@ func modelAllowed(c *gin.Context, name string) bool {
 }
 
 func reserveMediaRequest(c *gin.Context) bool {
-	limit := c.GetInt("media_daily_limit")
-	if limit <= 0 && c.GetFloat64("api_key_max_cost") > 0 {
-		resp.Error(c, http.StatusForbidden, "set a daily media request limit on this key before using media APIs")
-		return false
+	status, message := mediaRequestQuotaError(c.Request.Context(), c.GetInt("api_key_id"), c.GetInt("media_daily_limit"), c.GetFloat64("api_key_max_cost"))
+	if status != 0 {
+		resp.Error(c, status, message)
 	}
-	ok, err := op.ConsumeMediaRequest(c.Request.Context(), c.GetInt("api_key_id"), limit)
+	return status == 0
+}
+
+func mediaRequestQuotaError(ctx context.Context, keyID, limit int, maxCost float64) (int, string) {
+	if limit <= 0 && maxCost > 0 {
+		return http.StatusForbidden, "set a daily media request limit on this key before using media APIs"
+	}
+	ok, err := op.ConsumeMediaRequest(ctx, keyID, limit)
 	if err != nil {
-		resp.Error(c, http.StatusServiceUnavailable, "media quota unavailable")
-		return false
+		return http.StatusServiceUnavailable, "media quota unavailable"
 	}
 	if !ok {
-		resp.Error(c, http.StatusTooManyRequests, "daily media request limit reached")
+		return http.StatusTooManyRequests, "daily media request limit reached"
 	}
-	return ok
+	return 0, ""
 }
 
 type mediaCandidate struct {
@@ -142,17 +147,25 @@ func nextMediaCandidate(ctx context.Context, iter *balancer.Iterator) (mediaCand
 }
 
 func recordMediaAttempt(iter *balancer.Iterator, span *balancer.AttemptSpan, candidate mediaCandidate, status int, err error) {
+	updateMediaKeyStatus(candidate, status)
+	finishMediaAttempt(iter, span, candidate, status, err)
+}
+
+func updateMediaKeyStatus(candidate mediaCandidate, status int) {
 	key := candidate.key
 	key.StatusCode = status
 	key.LastUseTimeStamp = time.Now().Unix()
 	_ = op.ChannelKeyUpdate(key, 0)
+}
+
+func finishMediaAttempt(iter *balancer.Iterator, span *balancer.AttemptSpan, candidate mediaCandidate, status int, err error) {
 	if err != nil {
 		span.End(dbmodel.AttemptFailed, status, err.Error())
-		balancer.RecordFailure(candidate.channel.ID, key.ID, iter.CircuitModel())
+		balancer.RecordFailure(candidate.channel.ID, candidate.key.ID, iter.CircuitModel())
 		return
 	}
 	span.End(dbmodel.AttemptSuccess, status, "")
-	balancer.RecordSuccess(candidate.channel.ID, key.ID, iter.CircuitModel())
+	balancer.RecordSuccess(candidate.channel.ID, candidate.key.ID, iter.CircuitModel())
 }
 
 func mediaUpstreamStatusError(status int) error {

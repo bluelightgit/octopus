@@ -12,6 +12,7 @@ export const channelGrantProtocols = [
     [6, 'OpenAI Image Generation'],
     [7, 'OpenAI Image Edit'],
     [8, 'OpenAI Audio Transcription'],
+    [9, 'OpenAI Realtime WebSocket'],
 ] as const;
 
 export interface ChannelGrant {

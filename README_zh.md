@@ -340,6 +340,23 @@ SQLite 模式默认启用低负载后台维护。它会先按日志保留周期�
 - `same_protocol_only` 只允许同协议渠道；若没有匹配渠道会直接返回 `400`
 - `allow_cross_protocol` 保持原有行为，允许立即进入跨协议路由
 
+### OpenAI 平台生图、转写和实时语音
+
+1. 打开 **渠道 → 创建渠道 / 编辑渠道 → API Key**。基础 URL 填 `https://api.openai.com/v1`，在密钥列表中添加 OpenAI 项目 API Key 并保存。可以为每把密钥填写备注，方便分组选路。
+2. 展开该渠道的 **模型授权**。选择已保存的渠道密钥，填写项目可用的上游模型 ID，再选择下表中的协议。同一模型需要同时生成和编辑图片时，为两个协议分别创建授权。
+3. 打开 **分组**，添加授权并保存。调用接口时将分组名称作为 `model`。同一渠道的多把 Key 可以分别加入分组，并设置各自的优先级或权重。
+4. 打开 **设置 → API Key**，为调用方创建 Octopus Key，按需设置允许的分组和媒体请求每日上限。调用方使用 `Authorization: Bearer <Octopus Key>`。
+
+| 模型授权协议 | 调用接口 | 请求格式 |
+| --- | --- | --- |
+| OpenAI Image Generation | `POST /v1/images/generations` | JSON，支持 SSE 预览 |
+| OpenAI Image Edit | `POST /v1/images/edits` | JSON 或 `multipart/form-data`，支持 SSE 预览 |
+| OpenAI Audio Transcription | `POST /v1/audio/transcriptions` | `multipart/form-data`，音频文件上限 25 MiB |
+| OpenAI Responses | `POST /v1/responses` | 通过 `image_generation` 工具生图，支持 SSE 预览 |
+| OpenAI Realtime WebSocket | `GET /v1/realtime?model=<分组名称>` | 服务端 Bearer 鉴权，连接建立后双向转发 WebSocket 帧 |
+
+媒体限额按 UTC 日期和 Octopus Key 计数。一次 Realtime 握手占用一个请求额度，后续帧沿用已连接的渠道授权。使用金额上限的 Key 需要设置正数的媒体日限额。OpenAI 返回的用量会尽量记录在调用日志中，图片、音频和其他媒体正文跳过日志留存。当前媒体用量以次数限制，费用以 OpenAI 平台账单为准。
+
 ---
 
 ### 💰 价格管理
