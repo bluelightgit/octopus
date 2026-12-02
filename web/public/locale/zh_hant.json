@@ -236,6 +236,8 @@
                 "valuePlaceholder": "留空自動生成",
                 "maxCost": "最大金額",
                 "maxCostPlaceholder": "請輸入金額",
+                "mediaDailyLimit": "媒體請求每日上限（UTC）",
+                "mediaDailyLimitHint": "最大金額未設定時，0 表示不限次數。設定最大金額後，須填寫正數才能呼叫媒體介面。",
                 "unlimited": "無限制",
                 "expireAt": "過期日期",
                 "selectDate": "選擇日期",

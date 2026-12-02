@@ -35,6 +35,10 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	if err != nil {
 		return
 	}
+	usesMedia := openAIRequestUsesMedia(internalRequest)
+	if usesMedia {
+		internalRequest.RawOnly = true
+	}
 
 	supportedModels := c.GetString("supported_models")
 	if supportedModels != "" {
@@ -102,8 +106,11 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 		activeIter = fallbackIter
 		fallbackIter = nil
 	}
+	if usesMedia && !reserveMediaRequest(c) {
+		return
+	}
 
-	metrics := NewRelayMetrics(apiKeyID, requestModel, internalRequest)
+	metrics := newRelayMetrics(apiKeyID, requestModel, internalRequest, usesMedia)
 	metrics.RecordExecutionTrace(fmt.Sprintf("request: raw_api=%s stream=%t raw_only=%t protocol_plan=%s", internalRequest.RawAPIFormat, internalRequest.Stream != nil && *internalRequest.Stream, internalRequest.RawOnly, protocolRoutePlanSummary(protocolPlan)))
 	if responsesStateful != nil {
 		metrics.RecordExecutionTrace(fmt.Sprintf("responses_stateful: mode=%s continuation=%t pinned=%t reason=%s", responsesStateful.Mode, responsesStateful.HasContinuationState, responsesStateful.HasPinnedRoute(), responsesStateful.ProtectionReason()))
@@ -333,7 +340,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	}
 
 	if stopRetries && lastErr != nil {
-		metrics.RecordExecutionTrace(fmt.Sprintf("request_failed: responses_stateful_stop error=%s", lastErr.Error()))
+		metrics.RecordExecutionTrace(fmt.Sprintf("request_failed: responses_stateful_stop error=%s", metrics.relayLogError(lastErr)))
 	}
 
 	if lastErr != nil && errors.As(lastErr, &ue) {
@@ -356,7 +363,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 
 	writeRelayError(c, metrics, http.StatusBadGateway, "all channels failed")
 	if lastErr != nil {
-		metrics.RecordExecutionTrace(fmt.Sprintf("request_failed: %s", lastErr.Error()))
+		metrics.RecordExecutionTrace(fmt.Sprintf("request_failed: %s", metrics.relayLogError(lastErr)))
 	} else {
 		metrics.RecordExecutionTrace("request_failed: all channels failed")
 	}
@@ -446,7 +453,8 @@ func (ra *relayAttempt) attempt() attemptResult {
 
 	// ====== 失败 ======
 	op.ChannelKeyUpdate(ra.usedKey, 0)
-	span.End(dbmodel.AttemptFailed, statusCode, fwdErr.Error())
+	logError := ra.metrics.relayLogError(fwdErr)
+	span.End(dbmodel.AttemptFailed, statusCode, logError)
 
 	// Channel 维度统计
 	op.StatsChannelUpdate(ra.channel.ID, dbmodel.StatsMetrics{
@@ -458,12 +466,15 @@ func (ra *relayAttempt) attempt() attemptResult {
 	balancer.RecordFailure(ra.channel.ID, ra.usedKey.ID, ra.iter.CircuitModel())
 
 	written := ra.c.Writer.Written()
-	ra.tracef("attempt_result: channel=%s failed status=%d written=%t error=%s", ra.channel.Name, statusCode, written, fwdErr.Error())
+	ra.tracef("attempt_result: channel=%s failed status=%d written=%t error=%s", ra.channel.Name, statusCode, written, logError)
 	if written {
 		ra.emitStreamFailureTrailer(ra.c.Request.Context(), fwdErr)
 		ra.collectResponse()
 	}
 	nonRetryable := ra.shouldStopCrossRouteRetry(fwdErr)
+	if ra.metrics.skipBodyCapture && !mediaRejectedBeforeProcessing(statusCode) {
+		nonRetryable = true
+	}
 	return attemptResult{
 		Success:      false,
 		Written:      written,
@@ -534,7 +545,7 @@ func (ra *relayAttempt) emitStreamFailureTrailer(ctx context.Context, cause erro
 		ra.tracef("emit_failure_trailer_skipped: empty chunk")
 		return
 	}
-	ra.tracef("emit_failure_trailer: bytes=%d cause=%s", len(chunk), cause.Error())
+	ra.tracef("emit_failure_trailer: bytes=%d cause=%s", len(chunk), ra.metrics.relayLogError(cause))
 	if ra.metrics != nil {
 		ra.metrics.RecordClientChunk(time.Now(), chunk)
 	}
@@ -793,6 +804,10 @@ func inspectResponsesEvent(data string) responsesEventProgress {
 	switch eventType {
 	case "response.created", "response.in_progress", "response.queued", "response.output_item.added", "response.content_part.added", "response.reasoning_summary_part.added", "response.output_item.done", "response.content_part.done", "response.reasoning_summary_part.done":
 		return responsesEventProgress{EventType: eventType, KeepAlive: true}
+	case "response.image_generation_call.in_progress", "response.image_generation_call.generating", "response.image_generation_call.completed":
+		return responsesEventProgress{EventType: eventType, KeepAlive: true}
+	case "response.image_generation_call.partial_image":
+		return responsesEventProgress{EventType: eventType, Meaningful: true, KeepAlive: true}
 	case "response.output_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.function_call_arguments.delta", "response.refusal.delta":
 		meaningful := len(meta.Delta) > 0 && !bytes.Equal(meta.Delta, []byte(`""`)) && !bytes.Equal(meta.Delta, []byte("null"))
 		return responsesEventProgress{EventType: eventType, Meaningful: meaningful, KeepAlive: true}

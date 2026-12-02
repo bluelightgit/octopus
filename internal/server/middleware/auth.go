@@ -74,6 +74,10 @@ func APIKeyAuth() gin.HandlerFunc {
 		}
 		c.Set("supported_models", apiKeyObj.SupportedModels)
 		c.Set("api_key_id", apiKeyObj.ID)
+		if apiKeyObj.MediaDailyLimit != nil {
+			c.Set("media_daily_limit", *apiKeyObj.MediaDailyLimit)
+		}
+		c.Set("api_key_max_cost", apiKeyObj.MaxCost)
 		c.Next()
 	}
 }

@@ -29,6 +29,9 @@ func APIKeyUpdate(key *model.APIKey, ctx context.Context) error {
 	if key.APIKey == "" {
 		key.APIKey = existing.APIKey
 	}
+	if key.MediaDailyLimit == nil {
+		key.MediaDailyLimit = existing.MediaDailyLimit
+	}
 	if err := db.GetDB().WithContext(ctx).Save(key).Error; err != nil {
 		return fmt.Errorf("failed to update API key: %w", err)
 	}

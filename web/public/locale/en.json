@@ -236,6 +236,8 @@
                 "valuePlaceholder": "Leave empty to generate",
                 "maxCost": "Max Cost",
                 "maxCostPlaceholder": "Enter amount",
+                "mediaDailyLimit": "Daily media request limit (UTC)",
+                "mediaDailyLimitHint": "0 allows unlimited media requests when Max Cost is unset. Keys with a Max Cost need a positive media limit.",
                 "unlimited": "Unlimited",
                 "expireAt": "Expire Date",
                 "selectDate": "Select date",

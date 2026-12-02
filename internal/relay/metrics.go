@@ -2,6 +2,8 @@ package relay
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -53,6 +55,7 @@ type RelayMetrics struct {
 
 	requestBodyCapture  *body.Capture
 	responseBodyCapture *body.Capture
+	skipBodyCapture     bool
 
 	// 统计指标
 	ActualModel string
@@ -60,11 +63,16 @@ type RelayMetrics struct {
 }
 
 func NewRelayMetrics(apiKeyID int, requestModel string, req *transformerModel.InternalLLMRequest) *RelayMetrics {
+	return newRelayMetrics(apiKeyID, requestModel, req, false)
+}
+
+func newRelayMetrics(apiKeyID int, requestModel string, req *transformerModel.InternalLLMRequest, skipBodyCapture bool) *RelayMetrics {
 	m := &RelayMetrics{
 		APIKeyID:           apiKeyID,
 		RequestModel:       requestModel,
 		StartTime:          time.Now(),
 		InternalRequest:    req,
+		skipBodyCapture:    skipBodyCapture,
 		UpstreamEventTypes: make([]string, 0, 8),
 		ExecutionTrace:     make([]string, 0, 16),
 	}
@@ -72,6 +80,17 @@ func NewRelayMetrics(apiKeyID int, requestModel string, req *transformerModel.In
 		m.SetClientRequestBody(req.RawRequest)
 	}
 	return m
+}
+
+func (m *RelayMetrics) relayLogError(err error) string {
+	if !m.skipBodyCapture {
+		return err.Error()
+	}
+	var upstreamStatus upstreamHTTPError
+	if errors.As(err, &upstreamStatus) {
+		return fmt.Sprintf("upstream returned HTTP %d", upstreamStatus.StatusCode)
+	}
+	return "media request failed"
 }
 
 func (m *RelayMetrics) SetFirstTokenTime(t time.Time) {
@@ -167,7 +186,7 @@ func (m *RelayMetrics) SetFailureStage(stage string) {
 }
 
 func (m *RelayMetrics) SetClientRequestBody(body []byte) {
-	if m == nil {
+	if m == nil || m.skipBodyCapture {
 		return
 	}
 	if m.requestBodyCapture != nil {
@@ -179,7 +198,7 @@ func (m *RelayMetrics) SetClientRequestBody(body []byte) {
 }
 
 func (m *RelayMetrics) SetClientResponseBody(body []byte) {
-	if m == nil {
+	if m == nil || m.skipBodyCapture {
 		return
 	}
 	if m.responseBodyCapture != nil {
@@ -191,7 +210,7 @@ func (m *RelayMetrics) SetClientResponseBody(body []byte) {
 }
 
 func (m *RelayMetrics) AppendClientResponseChunk(chunk []byte) {
-	if m == nil {
+	if m == nil || m.skipBodyCapture {
 		return
 	}
 	if len(chunk) == 0 {
@@ -244,6 +263,9 @@ func (m *RelayMetrics) SetInternalResponse(resp *transformerModel.InternalLLMRes
 	usage := resp.Usage
 	m.Stats.InputToken = usage.PromptTokens
 	m.Stats.OutputToken = usage.CompletionTokens
+	if m.skipBodyCapture {
+		return
+	}
 
 	modelPrice := price.GetLLMPrice(actualModel)
 	if modelPrice == nil {
@@ -364,11 +386,9 @@ func (m *RelayMetrics) saveLog(ctx context.Context, err error, duration time.Dur
 	}
 
 	// Usage
-	if m.InternalResponse != nil && m.InternalResponse.Usage != nil {
-		relayLog.InputTokens = int(m.InternalResponse.Usage.PromptTokens)
-		relayLog.OutputTokens = int(m.InternalResponse.Usage.CompletionTokens)
-		relayLog.Cost = m.Stats.InputCost + m.Stats.OutputCost
-	}
+	relayLog.InputTokens = int(m.Stats.InputToken)
+	relayLog.OutputTokens = int(m.Stats.OutputToken)
+	relayLog.Cost = m.Stats.InputCost + m.Stats.OutputCost
 
 	// 请求内容（优先 client 原始内容）。大 body 的完整内容由 capture
 	// 外置，SQLite 中只保留精确前缀和可下载引用。
@@ -400,7 +420,7 @@ func (m *RelayMetrics) saveLog(ctx context.Context, err error, duration time.Dur
 
 	// 错误信息
 	if err != nil {
-		relayLog.Error = err.Error()
+		relayLog.Error = m.relayLogError(err)
 	}
 
 	if logErr := op.RelayLogAdd(ctx, relayLog); logErr != nil {

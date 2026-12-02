@@ -7,5 +7,12 @@ type APIKey struct {
 	Enabled         bool    `json:"enabled" gorm:"default:true"`
 	ExpireAt        int64   `json:"expire_at,omitempty"`
 	MaxCost         float64 `json:"max_cost,omitempty"`
+	MediaDailyLimit *int    `json:"media_daily_limit,omitempty" binding:"omitempty,min=0"`
 	SupportedModels string  `json:"supported_models,omitempty"`
+}
+
+type APIKeyMediaUsage struct {
+	APIKeyID int    `gorm:"primaryKey;autoIncrement:false"`
+	Day      string `gorm:"size:10;primaryKey"`
+	Requests int    `gorm:"not null;default:0"`
 }

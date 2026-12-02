@@ -91,6 +91,7 @@ function APIKeyForm({ apiKey, isPending, submitLabel, onSubmit, onClose }: APIKe
         enabled: apiKey?.enabled ?? true,
         expire_at: apiKey?.expire_at,
         max_cost: apiKey?.max_cost,
+        media_daily_limit: apiKey?.media_daily_limit,
         supported_models: apiKey?.supported_models,
     }));
     const [maxCostInput, setMaxCostInput] = useState(() =>
@@ -227,6 +228,21 @@ function APIKeyForm({ apiKey, isPending, submitLabel, onSubmit, onClose }: APIKe
                     </button>
                 </div>
             </div>
+
+            <label className="grid gap-1 text-xs text-muted-foreground">
+                {t('apiKey.form.mediaDailyLimit')}
+                <Input
+                    type="number"
+                    min={0}
+                    step={1}
+                    placeholder="0"
+                    value={form.media_daily_limit || ''}
+                    onChange={(e) => updateForm({ media_daily_limit: Number(e.target.value) })}
+                    className="h-9 text-sm rounded-xl"
+                    disabled={isPending}
+                />
+                <span className="text-[11px]">{t('apiKey.form.mediaDailyLimitHint')}</span>
+            </label>
 
             <div className="grid gap-1 text-xs text-muted-foreground">
                 {t('apiKey.form.expireAt')}

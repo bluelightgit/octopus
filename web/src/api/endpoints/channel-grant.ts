@@ -9,6 +9,9 @@ export const channelGrantProtocols = [
     [ChannelType.Gemini, 'Gemini'],
     [ChannelType.Volcengine, 'Volcengine'],
     [ChannelType.OpenAIEmbedding, 'OpenAI Embeddings'],
+    [6, 'OpenAI Image Generation'],
+    [7, 'OpenAI Image Edit'],
+    [8, 'OpenAI Audio Transcription'],
 ] as const;
 
 export interface ChannelGrant {
