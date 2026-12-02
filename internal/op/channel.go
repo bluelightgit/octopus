@@ -8,6 +8,7 @@ import (
 
 	"github.com/bluelightgit/octopus/internal/db"
 	"github.com/bluelightgit/octopus/internal/model"
+	"github.com/bluelightgit/octopus/internal/transformer/outbound"
 	"github.com/bluelightgit/octopus/internal/utils/cache"
 	"github.com/bluelightgit/octopus/internal/utils/log"
 )
@@ -36,6 +37,11 @@ func ChannelList(ctx context.Context) ([]model.Channel, error) {
 func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 	if channel != nil {
 		channel.Model, channel.CustomModel = model.NormalizeChannelModelConfig(channel.Model, channel.CustomModel)
+		protocols, err := channelModelProtocols(channel.Model, channel.CustomModel, channel.ModelProtocols, true)
+		if err != nil {
+			return err
+		}
+		channel.ModelProtocols = protocols
 		channel.SystemPromptRoleOverride = channel.SystemPromptRoleOverride.Normalize()
 		channel.ResponsesWebsocketMaxLifetimeSec = model.NormalizeResponsesWebsocketMaxLifetimeSec(channel.ResponsesWebsocketMaxLifetimeSec)
 	}
@@ -49,6 +55,30 @@ func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func channelModelProtocols(autoModels, customModels string, protocols map[string]outbound.OutboundType, strict bool) (map[string]outbound.OutboundType, error) {
+	if len(protocols) == 0 {
+		return nil, nil
+	}
+	selected := make(map[string]struct{})
+	for _, name := range model.ChannelModelNames(autoModels, customModels) {
+		selected[name] = struct{}{}
+	}
+	var result map[string]outbound.OutboundType
+	for name, protocol := range protocols {
+		if _, ok := selected[name]; !ok || !outbound.IsChannelGrantType(protocol) {
+			if strict {
+				return nil, fmt.Errorf("invalid protocol override for channel model %q", name)
+			}
+			continue
+		}
+		if result == nil {
+			result = make(map[string]outbound.OutboundType)
+		}
+		result[name] = protocol
+	}
+	return result, nil
 }
 
 // ChannelKeyUpdate 原子更新 ChannelKey 的运行状态和费用增量，并标记为需要持久化。
@@ -127,10 +157,9 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 	}
 
 	var removedModels []model.GroupIDAndLLMName
-	var nextModel, nextCustomModel string
-	if req.Model != nil || req.CustomModel != nil {
-		nextModel = oldChannel.Model
-		nextCustomModel = oldChannel.CustomModel
+	modelsChanged := req.Model != nil || req.CustomModel != nil
+	nextModel, nextCustomModel := oldChannel.Model, oldChannel.CustomModel
+	if modelsChanged {
 		if req.Model != nil {
 			nextModel = *req.Model
 		}
@@ -150,6 +179,18 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 		}
 	}
 
+	var nextProtocols map[string]outbound.OutboundType
+	if modelsChanged || req.ModelProtocols != nil {
+		protocols := oldChannel.ModelProtocols
+		if req.ModelProtocols != nil {
+			protocols = *req.ModelProtocols
+		}
+		var err error
+		nextProtocols, err = channelModelProtocols(nextModel, nextCustomModel, protocols, req.ModelProtocols != nil)
+		if err != nil {
+			return nil, err
+		}
+	}
 	tx := db.GetDB().WithContext(ctx).Begin()
 	defer func() {
 		if r := recover(); r != nil {
@@ -176,10 +217,14 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 		selectFields = append(selectFields, "base_urls")
 		updates.BaseUrls = *req.BaseUrls
 	}
-	if req.Model != nil || req.CustomModel != nil {
+	if modelsChanged {
 		selectFields = append(selectFields, "model", "custom_model")
 		updates.Model = nextModel
 		updates.CustomModel = nextCustomModel
+	}
+	if req.ModelProtocols != nil || (modelsChanged && len(oldChannel.ModelProtocols) > 0) {
+		selectFields = append(selectFields, "model_protocols")
+		updates.ModelProtocols = nextProtocols
 	}
 	if req.Proxy != nil {
 		selectFields = append(selectFields, "proxy")
@@ -226,19 +271,32 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 		}
 	}
 
-	var removedGrantIDs, affectedGrantGroupIDs []int
+	var removedGrantIDs []int
+	if len(removedModels) > 0 {
+		names := make([]string, 0, len(removedModels))
+		for _, item := range removedModels {
+			names = append(names, item.ModelName)
+		}
+		if err := tx.Model(&model.ChannelGrant{}).Where("channel_id = ? AND outbound_type = ? AND model_name IN ?", req.ID, model.ChannelGrantFollowModelProtocol, names).Pluck("id", &removedGrantIDs).Error; err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+	}
 	// 删除 keys
 	if len(req.KeysToDelete) > 0 {
-		if err := tx.Model(&model.ChannelGrant{}).Where("channel_id = ? AND channel_key_id IN ?", req.ID, req.KeysToDelete).Pluck("id", &removedGrantIDs).Error; err != nil {
+		var keyGrantIDs []int
+		if err := tx.Model(&model.ChannelGrant{}).Where("channel_id = ? AND channel_key_id IN ?", req.ID, req.KeysToDelete).Pluck("id", &keyGrantIDs).Error; err != nil {
 			tx.Rollback()
 			return nil, err
 		}
-		var err error
-		affectedGrantGroupIDs, err = deleteChannelGrantRows(tx, removedGrantIDs)
-		if err != nil {
-			tx.Rollback()
-			return nil, err
-		}
+		removedGrantIDs = append(removedGrantIDs, keyGrantIDs...)
+	}
+	affectedGrantGroupIDs, err := deleteChannelGrantRows(tx, removedGrantIDs)
+	if err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+	if len(req.KeysToDelete) > 0 {
 		if err := tx.Where("id IN ? AND channel_id = ?", req.KeysToDelete, req.ID).Delete(&model.ChannelKey{}).Error; err != nil {
 			tx.Rollback()
 			return nil, fmt.Errorf("failed to delete channel keys: %w", err)

@@ -57,7 +57,7 @@ func forwardOpenAIRealtime(c *gin.Context, group dbmodel.Group, requestModel str
 	ctx := c.Request.Context()
 	apiKeyID := c.GetInt("api_key_id")
 	iter := balancer.NewIteratorWithOptions(group, apiKeyID, requestModel, balancer.IteratorOptions{DisableSessionSticky: true})
-	candidate, ok := nextMediaCandidate(ctx, iter)
+	candidate, ok := nextMediaCandidate(ctx, iter, outbound.OutboundTypeOpenAIRealtime)
 	if !ok {
 		resp.Error(c, http.StatusServiceUnavailable, "no available Realtime channel")
 		return
@@ -98,7 +98,7 @@ func forwardOpenAIRealtime(c *gin.Context, group dbmodel.Group, requestModel str
 		}
 		resultErr = fmt.Errorf("Realtime upstream handshake failed with status %d", upstreamStatus)
 		recordMediaAttempt(iter, span, candidate, upstreamStatus, resultErr)
-		candidate, ok = nextMediaCandidate(ctx, iter)
+		candidate, ok = nextMediaCandidate(ctx, iter, outbound.OutboundTypeOpenAIRealtime)
 	}
 	if resultErr == nil {
 		resultErr = errors.New("Realtime upstream handshake interrupted")

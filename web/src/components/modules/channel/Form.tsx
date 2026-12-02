@@ -16,12 +16,12 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
 import { toast } from '@/components/common/Toast';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
 import { useTranslations } from 'next-intl';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { RefreshCw, X, Plus, CircleHelp } from 'lucide-react';
+import { ChannelModelBadge } from './ModelProtocol';
 
 export interface ChannelKeyFormItem {
     id?: number;
@@ -43,6 +43,7 @@ export interface ChannelFormData {
     keys: ChannelKeyFormItem[];
     model: string;
     custom_model: string;
+    model_protocols: Record<string, number>;
     enabled: boolean;
     proxy: boolean;
     auto_sync: boolean;
@@ -53,7 +54,8 @@ export interface ChannelFormData {
 
 export interface ChannelFormProps {
     formData: ChannelFormData;
-    onFormDataChange: (data: ChannelFormData) => void;
+    savedChannel?: Pick<Channel, 'id' | 'model' | 'custom_model' | 'keys'>;
+    onFormDataChange: Dispatch<SetStateAction<ChannelFormData>>;
     onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
     isPending: boolean;
     submitText: string;
@@ -70,8 +72,24 @@ import {
     AccordionTrigger,
 } from "@/components/ui/accordion";
 
+function splitModelNames(models?: string) {
+    return (models ?? '').split(',').map((name) => name.trim()).filter(Boolean);
+}
+
+function withSelectedModels(form: ChannelFormData, autoModels: string[], customModels: string[]): ChannelFormData {
+    const custom = new Set(customModels);
+    const model = autoModels.filter((name) => !custom.has(name)).join(',');
+    const custom_model = customModels.join(',');
+    if (form.model === model && form.custom_model === custom_model) return form;
+
+    const selected = new Set([...autoModels, ...customModels]);
+    const model_protocols = Object.fromEntries(Object.entries(form.model_protocols).filter(([name]) => selected.has(name)));
+    return { ...form, model, custom_model, model_protocols };
+}
+
 export function ChannelForm({
     formData,
+    savedChannel,
     onFormDataChange,
     onSubmit,
     isPending,
@@ -99,12 +117,10 @@ export function ChannelForm({
         }
     }, [formData, onFormDataChange]);
 
-    const autoModels = formData.model
-        ? formData.model.split(',').map((m) => m.trim()).filter(Boolean)
-        : [];
-    const customModels = formData.custom_model
-        ? formData.custom_model.split(',').map((m) => m.trim()).filter(Boolean)
-        : [];
+    const autoModels = splitModelNames(formData.model);
+    const customModels = splitModelNames(formData.custom_model);
+    const selectedModels = [...autoModels.map((model) => ({ model, isCustom: false })), ...customModels.map((model) => ({ model, isCustom: true }))];
+    const savedModels = new Set([...splitModelNames(savedChannel?.model), ...splitModelNames(savedChannel?.custom_model)]);
     const [inputValue, setInputValue] = useState('');
     const inputRef = useRef<HTMLInputElement>(null);
 
@@ -114,10 +130,17 @@ export function ChannelForm({
         formData.keys.find((k) => k.enabled && k.channel_key.trim())?.channel_key.trim() || '';
 
     const updateModels = (nextAuto: string[], nextCustom: string[]) => {
-        const model = nextAuto.join(',');
-        const custom_model = nextCustom.join(',');
-        if (formData.model === model && formData.custom_model === custom_model) return;
-        onFormDataChange({ ...formData, model, custom_model });
+        onFormDataChange((current) => withSelectedModels(current, nextAuto, nextCustom));
+    };
+
+    const updateModelProtocol = (model: string, protocol: number | undefined) => {
+        if (protocol === undefined) {
+            const model_protocols = { ...formData.model_protocols };
+            delete model_protocols[model];
+            onFormDataChange({ ...formData, model_protocols });
+            return;
+        }
+        onFormDataChange({ ...formData, model_protocols: { ...formData.model_protocols, [model]: protocol } });
     };
 
     const handleRefreshModels = async () => {
@@ -137,8 +160,10 @@ export function ChannelForm({
             {
                 onSuccess: (data) => {
                     if (data && data.length > 0) {
-                        const nextAuto = Array.from(new Set([...autoModels, ...data].map((m) => m.trim()).filter(Boolean)));
-                        updateModels(nextAuto, customModels);
+                        onFormDataChange((current) => {
+                            const nextAuto = Array.from(new Set([...splitModelNames(current.model), ...data.map((name) => name.trim()).filter(Boolean)]));
+                            return withSelectedModels(current, nextAuto, splitModelNames(current.custom_model));
+                        });
                         toast.success(t('modelRefreshSuccess'));
                     } else {
                         toast.warning(t('modelRefreshEmpty'));
@@ -441,29 +466,17 @@ export function ChannelForm({
                     <div className="rounded-xl border border-border bg-muted/30 p-2.5 max-h-40 min-h-12 overflow-y-auto">
                         {(autoModels.length + customModels.length) > 0 ? (
                             <div className="flex flex-wrap gap-1.5">
-                                {autoModels.map((model) => (
-                                    <Badge key={model} variant="secondary" className="bg-muted hover:bg-muted/80">
-                                        {model}
-                                        <button
-                                            type="button"
-                                            onClick={() => handleRemoveAutoModel(model)}
-                                            className="ml-1 rounded-sm opacity-70 hover:opacity-100 focus:outline-none focus:ring-1 focus:ring-ring"
-                                        >
-                                            <X className="h-3 w-3" />
-                                        </button>
-                                    </Badge>
-                                ))}
-                                {customModels.map((model) => (
-                                    <Badge key={model} className="bg-primary hover:bg-primary/90">
-                                        {model}
-                                        <button
-                                            type="button"
-                                            onClick={() => handleRemoveCustomModel(model)}
-                                            className="ml-1 rounded-sm opacity-70 hover:opacity-100 focus:outline-none focus:ring-1 focus:ring-ring"
-                                        >
-                                            <X className="h-3 w-3" />
-                                        </button>
-                                    </Badge>
+                                {selectedModels.map(({ model, isCustom }) => (
+                                    <ChannelModelBadge
+                                        key={model}
+                                        model={model}
+                                        isCustom={isCustom}
+                                        channelType={formData.type}
+                                        protocol={Object.hasOwn(formData.model_protocols, model) ? formData.model_protocols[model] : undefined}
+                                        savedChannel={savedModels.has(model) ? savedChannel : undefined}
+                                        onProtocolChange={(protocol) => updateModelProtocol(model, protocol)}
+                                        onRemove={() => isCustom ? handleRemoveCustomModel(model) : handleRemoveAutoModel(model)}
+                                    />
                                 ))}
                             </div>
                         ) : (

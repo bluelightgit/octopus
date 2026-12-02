@@ -2,6 +2,8 @@ package model
 
 import "github.com/bluelightgit/octopus/internal/transformer/outbound"
 
+const ChannelGrantFollowModelProtocol outbound.OutboundType = -1
+
 // ChannelGrant binds an upstream model and protocol to one credential.
 // Its identity is immutable so existing groups and sessions retain their route.
 type ChannelGrant struct {
@@ -14,7 +16,15 @@ type ChannelGrant struct {
 
 type ChannelGrantView struct {
 	ChannelGrant
-	ChannelName string `json:"channel_name"`
-	KeyRemark   string `json:"key_remark"`
-	Available   bool   `json:"available"`
+	EffectiveOutboundType outbound.OutboundType `json:"effective_outbound_type"`
+	ChannelName           string                `json:"channel_name"`
+	KeyRemark             string                `json:"key_remark"`
+	Available             bool                  `json:"available"`
+}
+
+func (grant ChannelGrant) Protocol(channel Channel) outbound.OutboundType {
+	if grant.OutboundType == ChannelGrantFollowModelProtocol {
+		return channel.ModelProtocol(grant.ModelName)
+	}
+	return grant.OutboundType
 }

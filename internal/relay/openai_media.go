@@ -69,10 +69,10 @@ func HandleOpenAIMedia(protocol outbound.OutboundType, c *gin.Context) {
 	if !ok {
 		return
 	}
-	forwardOpenAIMedia(c, endpoint, group, body)
+	forwardOpenAIMedia(c, endpoint, group, body, protocol)
 }
 
-func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmodel.Group, body mediaBody) {
+func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmodel.Group, body mediaBody, protocol outbound.OutboundType) {
 	ctx := c.Request.Context()
 	if relayNonStreamTimeout > 0 {
 		var cancel context.CancelFunc
@@ -81,7 +81,7 @@ func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmo
 	}
 	apiKeyID := c.GetInt("api_key_id")
 	iter := balancer.NewIteratorWithOptions(group, apiKeyID, body.model, balancer.IteratorOptions{DisableSessionSticky: true})
-	candidate, ok := nextMediaCandidate(ctx, iter)
+	candidate, ok := nextMediaCandidate(ctx, iter, protocol)
 	if !ok {
 		resp.Error(c, http.StatusServiceUnavailable, "no available media channel")
 		return
@@ -118,7 +118,7 @@ func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmo
 			rejectionBody, _ = io.ReadAll(io.LimitReader(upstream.Body, 64<<10))
 			_ = upstream.Body.Close()
 			recordMediaAttempt(iter, span, candidate, status, lastErr)
-			candidate, ok = nextMediaCandidate(ctx, iter)
+			candidate, ok = nextMediaCandidate(ctx, iter, protocol)
 			continue
 		}
 		if status < http.StatusOK || status >= http.StatusMultipleChoices {

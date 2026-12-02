@@ -27,10 +27,11 @@ func ChannelGrantList() []model.ChannelGrantView {
 		channel, channelOK := channelCache.Get(grant.ChannelID)
 		key, keyOK := channelKeyCache.Get(grant.ChannelKeyID)
 		views = append(views, model.ChannelGrantView{
-			ChannelGrant: grant,
-			ChannelName:  channel.Name,
-			KeyRemark:    key.Remark,
-			Available:    channelOK && channel.Enabled && keyOK && key.ChannelID == grant.ChannelID && key.Enabled && key.ChannelKey != "",
+			ChannelGrant:          grant,
+			EffectiveOutboundType: grant.Protocol(channel),
+			ChannelName:           channel.Name,
+			KeyRemark:             key.Remark,
+			Available:             channelOK && channel.Enabled && keyOK && key.ChannelID == grant.ChannelID && key.Enabled && key.ChannelKey != "",
 		})
 	}
 	slices.SortFunc(views, func(a, b model.ChannelGrantView) int { return a.ID - b.ID })
@@ -86,12 +87,22 @@ func deleteChannelGrantRows(tx *gorm.DB, ids []int) ([]int, error) {
 }
 
 func validateChannelGrant(tx *gorm.DB, grant model.ChannelGrant) error {
-	if grant.ChannelID <= 0 || grant.ChannelKeyID <= 0 || strings.TrimSpace(grant.ModelName) == "" || len(grant.ModelName) > 255 || !outbound.IsChannelGrantType(grant.OutboundType) {
+	followsModel := grant.OutboundType == model.ChannelGrantFollowModelProtocol
+	if grant.ChannelID <= 0 || grant.ChannelKeyID <= 0 || strings.TrimSpace(grant.ModelName) == "" || len(grant.ModelName) > 255 || (!followsModel && !outbound.IsChannelGrantType(grant.OutboundType)) {
 		return fmt.Errorf("invalid channel grant")
 	}
 	var key model.ChannelKey
 	if err := tx.Select("id").Where("id = ? AND channel_id = ?", grant.ChannelKeyID, grant.ChannelID).Take(&key).Error; err != nil {
 		return fmt.Errorf("channel grant requires a key belonging to its channel: %w", err)
+	}
+	if followsModel {
+		var channel model.Channel
+		if err := tx.Select("model", "custom_model").First(&channel, grant.ChannelID).Error; err != nil {
+			return err
+		}
+		if !slices.Contains(model.ChannelModelNames(channel.Model, channel.CustomModel), grant.ModelName) {
+			return fmt.Errorf("save the model on the channel before selecting its key")
+		}
 	}
 	return nil
 }

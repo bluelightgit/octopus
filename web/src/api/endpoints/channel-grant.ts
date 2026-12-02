@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../client';
 import { ChannelType } from './channel';
 
+export const followModelProtocol = -1;
+
 export const channelGrantProtocols = [
     [ChannelType.OpenAIChat, 'OpenAI Chat Completions'],
     [ChannelType.OpenAIResponse, 'OpenAI Responses'],
@@ -21,6 +23,7 @@ export interface ChannelGrant {
     channel_key_id: number;
     model_name: string;
     outbound_type: number;
+    effective_outbound_type?: number;
     channel_name: string;
     key_remark: string;
     available: boolean;
@@ -31,7 +34,7 @@ export function channelGrantProtocolName(type: number) {
 }
 
 export function channelGrantLabel(grant: ChannelGrant) {
-    return `${grant.key_remark || `Key #${grant.channel_key_id}`} · ${channelGrantProtocolName(grant.outbound_type)}`;
+    return `${grant.key_remark || `Key #${grant.channel_key_id}`} · ${channelGrantProtocolName(grant.effective_outbound_type ?? grant.outbound_type)}`;
 }
 
 export function useChannelGrants() {

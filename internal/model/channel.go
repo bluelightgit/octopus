@@ -28,6 +28,7 @@ type Channel struct {
 	Keys                             []ChannelKey                              `json:"keys" gorm:"foreignKey:ChannelID"`
 	Model                            string                                    `json:"model"`
 	CustomModel                      string                                    `json:"custom_model"`
+	ModelProtocols                   map[string]outbound.OutboundType          `json:"model_protocols,omitempty" gorm:"serializer:json"`
 	Proxy                            bool                                      `json:"proxy" gorm:"default:false"`
 	AutoSync                         bool                                      `json:"auto_sync" gorm:"default:false"`
 	AutoGroup                        AutoGroupType                             `json:"auto_group" gorm:"default:0"`
@@ -70,6 +71,7 @@ type ChannelUpdateRequest struct {
 	BaseUrls                         *[]BaseUrl                                 `json:"base_urls,omitempty"`
 	Model                            *string                                    `json:"model,omitempty"`
 	CustomModel                      *string                                    `json:"custom_model,omitempty"`
+	ModelProtocols                   *map[string]outbound.OutboundType          `json:"model_protocols,omitempty"`
 	Proxy                            *bool                                      `json:"proxy,omitempty"`
 	AutoSync                         *bool                                      `json:"auto_sync,omitempty"`
 	AutoGroup                        *AutoGroupType                             `json:"auto_group,omitempty"`
@@ -160,6 +162,13 @@ func ChannelModelNames(autoModels, customModels string) []string {
 		result = append(result, strings.Split(customModels, ",")...)
 	}
 	return result
+}
+
+func (c Channel) ModelProtocol(modelName string) outbound.OutboundType {
+	if protocol, ok := c.ModelProtocols[modelName]; ok && outbound.IsChannelGrantType(protocol) {
+		return protocol
+	}
+	return c.Type
 }
 
 func (c *Channel) GetBaseUrl() string {

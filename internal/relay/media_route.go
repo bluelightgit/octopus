@@ -79,12 +79,12 @@ func mediaGroup(c *gin.Context, modelName string, protocol outbound.OutboundType
 	}
 	items := make([]dbmodel.GroupItem, 0, len(group.Items))
 	for _, item := range group.Items {
-		if grant, ok := op.ChannelGrantGet(item.ChannelGrantID); ok && grant.OutboundType == protocol {
+		if channel, _, err := groupItemChannel(c.Request.Context(), item); err == nil && channel.Type == protocol {
 			items = append(items, item)
 		}
 	}
 	if len(items) == 0 {
-		resp.Error(c, http.StatusNotFound, "model has no grant for this API")
+		resp.Error(c, http.StatusNotFound, "model has no route for this API")
 		return dbmodel.Group{}, false
 	}
 	group.Items = items
@@ -124,12 +124,16 @@ type mediaCandidate struct {
 	baseURL string
 }
 
-func nextMediaCandidate(ctx context.Context, iter *balancer.Iterator) (mediaCandidate, bool) {
+func nextMediaCandidate(ctx context.Context, iter *balancer.Iterator, protocol outbound.OutboundType) (mediaCandidate, bool) {
 	for iter.Next() {
 		item := iter.Item()
 		channel, keyID, err := groupItemChannel(ctx, item)
 		if err != nil || !channel.Enabled {
 			iter.Skip(item.ChannelID, keyID, "", "channel or grant unavailable")
+			continue
+		}
+		if channel.Type != protocol {
+			iter.Skip(channel.ID, keyID, channel.Name, "model protocol changed")
 			continue
 		}
 		baseURL := channel.GetBaseUrl()
