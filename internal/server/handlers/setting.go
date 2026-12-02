@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -10,8 +12,10 @@ import (
 	"time"
 
 	"github.com/bluelightgit/octopus/internal/client"
+	"github.com/bluelightgit/octopus/internal/conf"
 	"github.com/bluelightgit/octopus/internal/db"
 	"github.com/bluelightgit/octopus/internal/model"
+	"github.com/bluelightgit/octopus/internal/objectstore"
 	"github.com/bluelightgit/octopus/internal/op"
 	"github.com/bluelightgit/octopus/internal/relay"
 	"github.com/bluelightgit/octopus/internal/server/middleware"
@@ -44,6 +48,10 @@ func init() {
 		AddRoute(
 			router.NewRoute("/export", http.MethodGet).
 				Handle(exportDB),
+		).
+		AddRoute(
+			router.NewRoute("/export/s3", http.MethodPost).
+				Handle(exportS3Backup),
 		).
 		AddRoute(
 			router.NewRoute("/import", http.MethodPost).
@@ -226,56 +234,45 @@ func exportDB(c *gin.Context) {
 	c.JSON(http.StatusOK, dump)
 }
 
+func exportS3Backup(c *gin.Context) {
+	objects := conf.AppConfig.RelayBodyStorage.Objects()
+	if objects == nil {
+		resp.Error(c, http.StatusBadRequest, "S3 storage is not configured")
+		return
+	}
+	includeLogs, _ := strconv.ParseBool(c.DefaultQuery("include_logs", "false"))
+	includeStats, _ := strconv.ParseBool(c.DefaultQuery("include_stats", "false"))
+	key, err := op.DBExportBackupToS3(c.Request.Context(), objects, includeLogs, includeStats)
+	if err != nil {
+		resp.Error(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	resp.Success(c, gin.H{"key": key})
+}
+
 func importDB(c *gin.Context) {
 	var dump model.DBDump
-
-	contentType := c.GetHeader("Content-Type")
-	if strings.Contains(contentType, "multipart/form-data") {
-		fh, err := c.FormFile("file")
-		if err != nil {
-			resp.Error(c, http.StatusBadRequest, "missing upload file field 'file'")
+	var result *model.DBImportResult
+	var err error
+	objects := conf.AppConfig.RelayBodyStorage.Objects()
+	if key := c.Query("s3_key"); key != "" {
+		if objects == nil {
+			resp.Error(c, http.StatusBadRequest, "S3 storage is not configured")
 			return
 		}
-		f, err := fh.Open()
-		if err != nil {
-			resp.Error(c, http.StatusBadRequest, err.Error())
-			return
-		}
-		defer f.Close()
-		if isDatabaseArchive(fh.Filename, contentType) {
-			result, err := op.DBImportArchive(c.Request.Context(), f, fh.Size)
-			if err != nil {
-				resp.Error(c, http.StatusBadRequest, err.Error())
-				return
-			}
-			_ = op.InitCache()
-			client.ReloadRuntimeSettings()
-			relay.ReloadRuntimeSettings()
-			resp.Success(c, result)
-			return
-		}
-		body, err := io.ReadAll(f)
-		if err != nil {
-			resp.Error(c, http.StatusBadRequest, err.Error())
-			return
-		}
-		if err := decodeDBDump(body, &dump); err != nil {
-			resp.Error(c, http.StatusBadRequest, err.Error())
-			return
+		result, err = op.DBRestoreBackupFromS3(c.Request.Context(), objects, key)
+	} else if strings.Contains(c.GetHeader("Content-Type"), "multipart/form-data") {
+		if objects == nil {
+			result, err = importLocalMultipartDB(c, &dump)
+		} else {
+			result, err = importS3MultipartDB(c, objects, &dump)
 		}
 	} else {
-		body, err := io.ReadAll(c.Request.Body)
-		if err != nil {
-			resp.Error(c, http.StatusBadRequest, err.Error())
-			return
-		}
-		if err := decodeDBDump(body, &dump); err != nil {
-			resp.Error(c, http.StatusBadRequest, err.Error())
-			return
-		}
+		err = readDBDump(c.Request.Body, &dump)
 	}
-
-	result, err := op.DBImportIncremental(c.Request.Context(), &dump)
+	if err == nil && result == nil {
+		result, err = op.DBImportIncremental(c.Request.Context(), &dump)
+	}
 	if err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
@@ -284,8 +281,60 @@ func importDB(c *gin.Context) {
 	_ = op.InitCache()
 	client.ReloadRuntimeSettings()
 	relay.ReloadRuntimeSettings()
-
 	resp.Success(c, result)
+}
+
+func importLocalMultipartDB(c *gin.Context, dump *model.DBDump) (*model.DBImportResult, error) {
+	fileHeader, err := c.FormFile("file")
+	if err != nil {
+		return nil, errors.New("missing upload file field 'file'")
+	}
+	file, err := fileHeader.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	if isDatabaseArchive(fileHeader.Filename, fileHeader.Header.Get("Content-Type")) {
+		return op.DBImportArchive(c.Request.Context(), file, fileHeader.Size)
+	}
+	return nil, readDBDump(file, dump)
+}
+
+func importS3MultipartDB(c *gin.Context, store *objectstore.Store, dump *model.DBDump) (*model.DBImportResult, error) {
+	multipart, err := c.Request.MultipartReader()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		part, err := multipart.NextPart()
+		if err == io.EOF {
+			return nil, errors.New("missing upload file field 'file'")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if part.FormName() != "file" || part.FileName() == "" {
+			continue
+		}
+		if !isDatabaseArchive(part.FileName(), part.Header.Get("Content-Type")) {
+			return nil, readDBDump(part, dump)
+		}
+		ctx := c.Request.Context()
+		key := objectstore.NewKey(objectstore.Staging, ".zip")
+		defer func() { _ = store.DeleteTemporary(ctx, key) }()
+		if err := store.Put(ctx, key, "application/zip", part); err != nil {
+			return nil, fmt.Errorf("stage database archive in S3: %w", err)
+		}
+		return op.DBImportArchiveFromS3(ctx, store, key)
+	}
+}
+
+func readDBDump(reader io.Reader, dump *model.DBDump) error {
+	raw, err := io.ReadAll(reader)
+	if err != nil {
+		return err
+	}
+	return decodeDBDump(raw, dump)
 }
 
 func isDatabaseArchive(filename, contentType string) bool {

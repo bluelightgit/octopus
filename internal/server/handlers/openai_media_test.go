@@ -3,11 +3,13 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -17,6 +19,7 @@ import (
 	"github.com/bluelightgit/octopus/internal/conf"
 	"github.com/bluelightgit/octopus/internal/db"
 	"github.com/bluelightgit/octopus/internal/model"
+	"github.com/bluelightgit/octopus/internal/objectstore"
 	"github.com/bluelightgit/octopus/internal/op"
 	"github.com/bluelightgit/octopus/internal/server/auth"
 	"github.com/bluelightgit/octopus/internal/server/router"
@@ -30,10 +33,22 @@ var registeredTestEngine = sync.OnceValues(func() (*gin.Engine, error) {
 })
 
 func TestOpenAIMediaRoutesAuthenticateAndForwardMultipart(t *testing.T) {
+	testOpenAIMediaRoutes(t, false)
+}
+
+func TestS3OpenAIMediaRoutes(t *testing.T) {
+	testOpenAIMediaRoutes(t, true)
+}
+
+func testOpenAIMediaRoutes(t *testing.T, useS3 bool) {
 	gin.SetMode(gin.TestMode)
 	previousStorage := conf.AppConfig.RelayBodyStorage
 	conf.AppConfig.RelayBodyStorage = conf.RelayBodyStorage{Enabled: true, CaptureMedia: true, Directory: t.TempDir()}
 	t.Cleanup(func() { conf.AppConfig.RelayBodyStorage = previousStorage })
+	var objects *objectstore.Store
+	if useS3 {
+		objects = setupS3TestStorage(t, conf.AppConfig.RelayBodyStorage.Directory)
+	}
 	ctx := context.Background()
 	if err := db.InitDB("sqlite", filepath.Join(t.TempDir(), "test.db"), false); err != nil {
 		t.Fatal(err)
@@ -49,6 +64,11 @@ func TestOpenAIMediaRoutesAuthenticateAndForwardMultipart(t *testing.T) {
 		t.Fatal(err)
 	}
 	audio := bytes.Repeat([]byte{0, 1, 2, 3, 4}, 230000)
+	if useS3 {
+		audio = make([]byte, 9<<20)
+		_, _ = rand.Read(audio)
+		disableTestTempFiles(t)
+	}
 	var upstreamCalls atomic.Int32
 	const upstreamResult = `{"text":"hello transcription","usage":{"type":"duration","seconds":2.5}}`
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +76,7 @@ func TestOpenAIMediaRoutesAuthenticateAndForwardMultipart(t *testing.T) {
 		if r.URL.Path != "/v1/audio/transcriptions" || r.Header.Get("Authorization") != "Bearer provider-audio" || r.Header.Get("X-API-Key") != "" {
 			t.Error("incorrect upstream transcription routing or authentication")
 		}
-		if err := r.ParseMultipartForm(1 << 20); err != nil {
+		if err := r.ParseMultipartForm(16 << 20); err != nil {
 			t.Errorf("upstream multipart: %v", err)
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -99,7 +119,7 @@ func TestOpenAIMediaRoutesAuthenticateAndForwardMultipart(t *testing.T) {
 
 	var payload bytes.Buffer
 	form := multipart.NewWriter(&payload)
-	for _, field := range [][2]string{{"model", "audio-alias"}, {"include[]", "a"}, {"include[]", "b"}} {
+	for _, field := range [][2]string{{"include[]", "a"}, {"include[]", "b"}} {
 		if err := form.WriteField(field[0], field[1]); err != nil {
 			t.Fatal(err)
 		}
@@ -109,6 +129,9 @@ func TestOpenAIMediaRoutesAuthenticateAndForwardMultipart(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := part.Write(audio); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.WriteField("model", "audio-alias"); err != nil {
 		t.Fatal(err)
 	}
 	if err := form.Close(); err != nil {
@@ -190,6 +213,13 @@ func TestOpenAIMediaRoutesAuthenticateAndForwardMultipart(t *testing.T) {
 		engine.ServeHTTP(download, req)
 		if download.Code != http.StatusOK || !bytes.Equal(download.Body.Bytes(), want.body) || download.Header().Get("X-Original-Content-Type") != want.contentType {
 			t.Fatalf("%s archive mismatch: HTTP %d bytes=%d want=%d type=%q", want.kind, download.Code, download.Body.Len(), len(want.body), download.Header().Get("X-Original-Content-Type"))
+		}
+	}
+	if useS3 {
+		assertNoS3Staging(t, objects)
+		files, err := os.ReadDir(conf.AppConfig.RelayBodyStorage.Directory)
+		if err != nil || len(files) != 0 {
+			t.Fatalf("unexpected local body files: %v, err=%v", files, err)
 		}
 	}
 }

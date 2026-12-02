@@ -70,7 +70,7 @@ func forwardOpenAIRealtime(c *gin.Context, group dbmodel.Group, requestModel str
 	metrics := newRelayMetrics(apiKeyID, requestModel, nil, true)
 	metrics.setMediaRequest(c.Request, "websocket")
 	metrics.archiveMediaWebSocket()
-	defer metrics.discardMediaArchives()
+	defer metrics.discardBodyCaptures()
 	if intent := mediaIdentifier(c.Query("intent")); intent != "" {
 		metrics.mediaRequest.Parameters = map[string]any{"intent": intent}
 	}

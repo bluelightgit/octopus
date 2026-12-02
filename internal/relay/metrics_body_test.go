@@ -46,7 +46,7 @@ func TestRelayBodyCaptureUsesBoundedPreviewAndExternalOriginal(t *testing.T) {
 		t.Fatalf("preview is not the exact prefix")
 	}
 
-	reader, err := body.Open(body.Config{Directory: conf.AppConfig.RelayBodyStorage.Directory}, artifact.Ref)
+	reader, err := body.Open(t.Context(), body.Config{Directory: conf.AppConfig.RelayBodyStorage.Directory}, artifact.Ref)
 	if err != nil {
 		t.Fatalf("open external body failed: %v", err)
 	}

@@ -107,7 +107,7 @@ func TestDBExportArchiveAndImportRestoresExternalBody(t *testing.T) {
 		t.Fatal("DBImportArchive returned nil result")
 	}
 
-	reader, err := body.Open(body.Config{Directory: restoreDir}, artifact.Ref)
+	reader, err := body.Open(t.Context(), body.Config{Directory: restoreDir}, artifact.Ref)
 	if err != nil {
 		t.Fatalf("open restored body failed: %v", err)
 	}

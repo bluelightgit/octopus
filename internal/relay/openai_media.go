@@ -69,12 +69,12 @@ func HandleOpenAIMedia(protocol outbound.OutboundType, c *gin.Context) {
 		}
 	}
 	if endpoint.transcription {
-		files := body.form.File["file"]
-		if len(files) != 1 || len(body.form.Value["file"]) != 0 {
+		files := body.form.files["file"]
+		if len(files) != 1 || len(body.form.values["file"]) != 0 {
 			resp.Error(c, http.StatusBadRequest, "transcription requires one audio file")
 			return
 		}
-		if files[0].Size > maxTranscriptionFileBytes {
+		if files[0].size > maxTranscriptionFileBytes {
 			resp.Error(c, http.StatusRequestEntityTooLarge, "audio file exceeds 25 MiB")
 			return
 		}
@@ -106,7 +106,7 @@ func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmo
 	metrics := newRelayMetrics(apiKeyID, body.model, nil, true)
 	metrics.setMediaRequest(c.Request, "http")
 	metrics.archiveMediaHTTP(c, archive)
-	defer metrics.discardMediaArchives()
+	defer metrics.discardBodyCaptures()
 	body.summarize(&metrics.mediaRequest)
 	metrics.RecordExecutionTrace(fmt.Sprintf("media_request: endpoint=%s content_length=%d", endpoint.path, c.Request.ContentLength))
 	var lastErr error
@@ -204,7 +204,7 @@ func sendOpenAIMedia(ctx context.Context, headers http.Header, endpoint openAIMe
 	if err != nil {
 		return nil, err
 	}
-	requestBody, contentType, length, err := body.forModel(model)
+	requestBody, contentType, length, err := body.forModel(ctx, model)
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,13 @@
 package conf
 
-import "testing"
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"testing"
+
+	"github.com/spf13/viper"
+)
 
 func TestRelayBodyStorageWithDefaults(t *testing.T) {
 	config := (RelayBodyStorage{}).WithDefaults()
@@ -82,5 +89,31 @@ func TestSQLiteMaintenanceWithDefaultsPreservesExplicitValues(t *testing.T) {
 	}
 	if config.IntervalSeconds != 30 || config.IdleSeconds != 10 || config.MinDatabaseBytes != 1024 || config.MinReclaimableBytes != 2048 || config.WALCheckpointThresholdBytes != 4096 || config.MaxPagesPerRun != 16 || config.MaxDurationSeconds != 2 {
 		t.Fatalf("explicit configuration was changed: %+v", config)
+	}
+}
+
+func TestS3AndExternalDatabaseLoadFromEnvironmentWithoutCreatingConfig(t *testing.T) {
+	previous := AppConfig
+	t.Cleanup(func() {
+		AppConfig = previous
+		viper.Reset()
+	})
+	t.Chdir(t.TempDir())
+	t.Setenv("OCTOPUS_DATABASE_TYPE", "postgres")
+	t.Setenv("OCTOPUS_RELAY_BODY_STORAGE_BACKEND", "s3")
+	t.Setenv("OCTOPUS_RELAY_BODY_STORAGE_S3_BUCKET", "test-bucket")
+	t.Setenv("OCTOPUS_RELAY_BODY_STORAGE_S3_ENDPOINT", "http://127.0.0.1:9000")
+	t.Setenv("OCTOPUS_RELAY_BODY_STORAGE_S3_PATH_STYLE", "true")
+
+	if err := Load(""); err != nil {
+		t.Fatal(err)
+	}
+	storage := AppConfig.RelayBodyStorage
+	if AppConfig.Database.Type != "postgres" || storage.Backend != "s3" ||
+		storage.S3.Bucket != "test-bucket" || storage.S3.Endpoint != "http://127.0.0.1:9000" || !storage.S3.PathStyle {
+		t.Fatalf("environment-only configuration failed: DB=%s storage=%+v", AppConfig.Database.Type, storage)
+	}
+	if _, err := os.Stat("data"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("expected no local data directory: %v", err)
 	}
 }

@@ -111,13 +111,13 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	}
 
 	metrics := newRelayMetrics(apiKeyID, requestModel, internalRequest, usesMedia)
+	defer metrics.discardBodyCaptures()
 	if usesMedia {
 		metrics.setMediaRequest(c.Request, "http")
 		metrics.summarizeMediaLLMRequest(internalRequest)
 		archive := newMediaArchive()
 		_ = archive.Write(internalRequest.RawRequest)
 		metrics.archiveMediaHTTP(c, archive)
-		defer metrics.discardMediaArchives()
 	}
 	metrics.RecordExecutionTrace(fmt.Sprintf("request: raw_api=%s stream=%t raw_only=%t protocol_plan=%s", internalRequest.RawAPIFormat, internalRequest.Stream != nil && *internalRequest.Stream, internalRequest.RawOnly, protocolRoutePlanSummary(protocolPlan)))
 	if responsesStateful != nil {

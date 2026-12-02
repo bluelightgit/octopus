@@ -350,6 +350,18 @@ func maxInt64(left, right int64) int64 {
 }
 
 func relayLogCleanup(ctx context.Context) error {
+	if err := deleteExpiredRelayLogs(ctx); err != nil {
+		return err
+	}
+	if removed, sweepErr := RelayLogBodySweep(ctx); sweepErr != nil {
+		log.Warnf("failed to sweep relay body storage after log cleanup: %v", sweepErr)
+	} else if removed > 0 {
+		log.Infof("removed %d unreferenced relay body files", removed)
+	}
+	return nil
+}
+
+func deleteExpiredRelayLogs(ctx context.Context) error {
 	relayLogFlushLock.Lock()
 	defer relayLogFlushLock.Unlock()
 
@@ -377,11 +389,6 @@ func relayLogCleanup(ctx context.Context) error {
 		if err := dbConn.Exec("PRAGMA optimize;").Error; err != nil {
 			return err
 		}
-	}
-	if removed, sweepErr := RelayLogBodySweep(ctx); sweepErr != nil {
-		log.Warnf("failed to sweep relay body storage after log cleanup: %v", sweepErr)
-	} else if removed > 0 {
-		log.Infof("removed %d unreferenced relay body files", removed)
 	}
 	return nil
 }
@@ -490,6 +497,18 @@ func RelayLogList(ctx context.Context, startTime, endTime *int, page, pageSize i
 }
 
 func RelayLogClear(ctx context.Context) error {
+	if err := clearRelayLogRows(ctx); err != nil {
+		return err
+	}
+	if removed, err := RelayLogBodySweep(ctx); err != nil {
+		log.Warnf("failed to sweep relay body storage after clearing logs: %v", err)
+	} else if removed > 0 {
+		log.Infof("removed %d relay body files after clearing logs", removed)
+	}
+	return nil
+}
+
+func clearRelayLogRows(ctx context.Context) error {
 	relayLogFlushLock.Lock()
 	defer relayLogFlushLock.Unlock()
 
@@ -504,11 +523,6 @@ func RelayLogClear(ctx context.Context) error {
 	}
 	if err := sqliteIncrementalVacuumIfNeeded(ctx); err != nil {
 		return err
-	}
-	if removed, err := RelayLogBodySweep(ctx); err != nil {
-		log.Warnf("failed to sweep relay body storage after clearing logs: %v", err)
-	} else if removed > 0 {
-		log.Infof("removed %d relay body files after clearing logs", removed)
 	}
 	return nil
 }

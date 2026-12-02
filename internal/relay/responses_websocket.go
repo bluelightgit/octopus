@@ -85,7 +85,7 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	metrics := newRelayMetrics(apiKeyID, requestModel, internalRequest, usesImageTool)
 	metrics.setMediaRequest(c.Request, "websocket")
 	metrics.archiveMediaWebSocket()
-	defer metrics.discardMediaArchives()
+	defer metrics.discardBodyCaptures()
 	if usesImageTool {
 		metrics.summarizeMediaLLMRequest(internalRequest)
 	}

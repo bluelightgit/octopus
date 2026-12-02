@@ -109,7 +109,7 @@ func (body mediaBody) summarize(request *mediaLogRequest) {
 	request.Parameters = make(map[string]any)
 	for _, name := range []string{"prompt", "size", "quality", "n", "background", "style", "complexity", "output_format", "output_compression", "response_format", "stream", "partial_images", "input_fidelity", "language", "temperature", "chunking_strategy"} {
 		if body.form != nil {
-			if values := body.form.Value[name]; len(values) > 0 {
+			if values := body.form.values[name]; len(values) > 0 {
 				mediaParameter(request.Parameters, name, values[0])
 			}
 			continue
@@ -133,11 +133,11 @@ func (body mediaBody) summarize(request *mediaLogRequest) {
 		return
 	}
 	types := make(map[string]struct{})
-	for _, files := range body.form.File {
+	for _, files := range body.form.files {
 		for _, file := range files {
 			request.FileCount++
-			request.FileBytes += file.Size
-			if contentType := mediaContentType(file.Header.Get("Content-Type")); contentType != "" && len(types) < 8 {
+			request.FileBytes += file.size
+			if contentType := mediaContentType(file.header.Get("Content-Type")); contentType != "" && len(types) < 8 {
 				types[contentType] = struct{}{}
 			}
 		}

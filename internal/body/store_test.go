@@ -100,7 +100,7 @@ func TestCaptureStreamsLargeBodyAndOpenReturnsExactBytes(t *testing.T) {
 	if _, err := os.Stat(storedPath); err != nil {
 		t.Fatalf("stored body is missing: %v", err)
 	}
-	reader, err := Open(config, artifact.Ref)
+	reader, err := Open(t.Context(), config, artifact.Ref)
 	if err != nil {
 		t.Fatalf("Open failed: %v", err)
 	}
@@ -169,7 +169,7 @@ func TestSweepRemovesOnlyUnreferencedBodiesAndOldTemps(t *testing.T) {
 		t.Fatalf("age temp failed: %v", err)
 	}
 
-	removed, err := Sweep(config, map[string]struct{}{"20260101/kept.body": {}}, time.Minute)
+	removed, err := Sweep(t.Context(), config, map[string]struct{}{"20260101/kept.body": {}}, time.Minute)
 	if err != nil {
 		t.Fatalf("Sweep failed: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestSweepRemovesOnlyUnreferencedBodiesAndOldTemps(t *testing.T) {
 func TestResolveRefRejectsPathTraversal(t *testing.T) {
 	config := Config{Directory: t.TempDir()}
 	for _, ref := range []string{"../outside.body", "/tmp/outside.body", "a/../../outside.body"} {
-		if _, err := Open(config, ref); err == nil {
+		if _, err := Open(t.Context(), config, ref); err == nil {
 			t.Fatalf("Open accepted unsafe ref %q", ref)
 		}
 	}

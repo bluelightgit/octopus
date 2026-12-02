@@ -2,7 +2,7 @@ package body
 
 import (
 	"compress/gzip"
-	"crypto/rand"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -12,10 +12,13 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/bluelightgit/octopus/internal/objectstore"
 )
 
 const (
@@ -33,6 +36,7 @@ type Config struct {
 	Enabled         bool
 	ExternalOnly    bool
 	Directory       string
+	Store           *objectstore.Store
 	InlineMaxBytes  int64
 	PreviewMaxBytes int64
 	Compression     string
@@ -80,7 +84,7 @@ type Artifact struct {
 }
 
 // Capture retains only a bounded in-memory prefix. Once the body crosses the
-// inline limit, it writes the complete raw bytes to a temporary external file.
+// inline limit, it streams the complete raw bytes to the external store.
 type Capture struct {
 	config Config
 
@@ -92,6 +96,8 @@ type Capture struct {
 	external   bool
 	tempPath   string
 	tempFile   *os.File
+	upload     *objectstore.Upload
+	ref        string
 	compressor io.WriteCloser
 	writer     io.Writer
 	storageErr error
@@ -200,13 +206,9 @@ func (c *Capture) Finish() (Artifact, error) {
 	}
 
 	if c.external && c.storageErr == nil {
-		if err := c.closeExternal(); err != nil {
+		if ref, err := c.finishExternal(); err != nil {
 			c.storageErr = err
 			c.abortExternal()
-			c.inline = cloneBytes(c.preview)
-		} else if ref, err := publishExternal(c.config, c.tempPath); err != nil {
-			c.storageErr = err
-			c.tempPath = ""
 			c.inline = cloneBytes(c.preview)
 		} else {
 			c.tempPath = ""
@@ -238,18 +240,23 @@ func (c *Capture) Discard() {
 }
 
 func (c *Capture) startExternal() error {
-	if err := os.MkdirAll(c.config.Directory, 0750); err != nil {
-		return err
+	if c.config.Store != nil {
+		c.ref = objectstore.NewKey("", bodyExtension(c.config.Compression))
+		c.upload = c.config.Store.StartUpload(context.Background(), objectstore.RelayBodies+c.ref, "application/octet-stream")
+		c.writer = c.upload
+	} else {
+		if err := os.MkdirAll(c.config.Directory, 0750); err != nil {
+			return err
+		}
+		file, err := os.CreateTemp(c.config.Directory, ".octopus-body-*.tmp")
+		if err != nil {
+			return err
+		}
+		c.tempFile, c.tempPath = file, file.Name()
+		c.writer = file
 	}
-	file, err := os.CreateTemp(c.config.Directory, ".octopus-body-*.tmp")
-	if err != nil {
-		return err
-	}
-	c.tempFile = file
-	c.tempPath = file.Name()
-	c.writer = file
 	if c.config.Compression == CompressionGzip {
-		c.compressor = gzip.NewWriter(file)
+		c.compressor = gzip.NewWriter(c.writer)
 		c.writer = c.compressor
 	}
 	c.external = true
@@ -273,24 +280,25 @@ func (c *Capture) writeExternal(p []byte) error {
 	return nil
 }
 
-func (c *Capture) closeExternal() error {
-	var firstErr error
+func (c *Capture) finishExternal() (string, error) {
 	if c.compressor != nil {
 		if err := c.compressor.Close(); err != nil {
-			firstErr = err
+			return "", err
 		}
 	}
-	if c.tempFile != nil {
-		if err := c.tempFile.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
+	if c.upload != nil {
+		return c.ref, c.upload.Commit()
 	}
-	return firstErr
+	if err := c.tempFile.Close(); err != nil {
+		return "", err
+	}
+	return publishExternal(c.config, c.tempPath)
 }
 
 func (c *Capture) abortExternal() {
-	if c.compressor != nil {
-		_ = c.compressor.Close()
+	if c.upload != nil {
+		c.upload.Abort()
+		c.upload = nil
 	}
 	if c.tempFile != nil {
 		_ = c.tempFile.Close()
@@ -310,37 +318,22 @@ func publishExternal(config Config, tempPath string) (string, error) {
 		return "", errors.New("empty body temporary path")
 	}
 	config = config.WithDefaults()
-	dateDir := time.Now().UTC().Format("20060102")
-	finalDir := filepath.Join(config.Directory, dateDir)
-	if err := os.MkdirAll(finalDir, 0750); err != nil {
-		_ = os.Remove(tempPath)
+	ref := objectstore.NewKey("", bodyExtension(config.Compression))
+	finalPath := filepath.Join(config.Directory, filepath.FromSlash(ref))
+	if err := os.MkdirAll(filepath.Dir(finalPath), 0750); err != nil {
 		return "", err
 	}
-
-	name, err := randomName()
-	if err != nil {
-		_ = os.Remove(tempPath)
-		return "", err
-	}
-	extension := ".body"
-	if config.Compression == CompressionGzip {
-		extension = ".gz"
-	}
-	finalName := name + extension
-	finalPath := filepath.Join(finalDir, finalName)
 	if err := os.Rename(tempPath, finalPath); err != nil {
-		_ = os.Remove(tempPath)
 		return "", err
 	}
-	return filepath.ToSlash(filepath.Join(dateDir, finalName)), nil
+	return ref, nil
 }
 
-func randomName() (string, error) {
-	buf := make([]byte, 16)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
+func bodyExtension(compression string) string {
+	if compression == CompressionGzip {
+		return ".gz"
 	}
-	return hex.EncodeToString(buf), nil
+	return ".body"
 }
 
 func EncodingForBytes(data []byte) string {
@@ -412,16 +405,12 @@ func minInt64(a, b int64) int {
 
 // Open opens and transparently decompresses a stored body. Ref is always
 // validated against the configured root to prevent path traversal.
-func Open(config Config, ref string) (io.ReadCloser, error) {
-	path, err := resolveRef(config, ref)
+func Open(ctx context.Context, config Config, ref string) (io.ReadCloser, error) {
+	file, err := OpenStored(ctx, config, ref)
 	if err != nil {
 		return nil, err
 	}
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	if strings.HasSuffix(strings.ToLower(path), ".gz") {
+	if strings.HasSuffix(strings.ToLower(ref), ".gz") {
 		reader, err := gzip.NewReader(file)
 		if err != nil {
 			_ = file.Close()
@@ -435,7 +424,14 @@ func Open(config Config, ref string) (io.ReadCloser, error) {
 // OpenStored opens the compressed/on-disk representation without decoding it.
 // It is used by the backup archive so a restore keeps the original reference
 // and does not need to recompress a potentially large body.
-func OpenStored(config Config, ref string) (io.ReadCloser, error) {
+func OpenStored(ctx context.Context, config Config, ref string) (io.ReadCloser, error) {
+	if config.Store != nil {
+		key, err := s3BodyKey(ref)
+		if err != nil {
+			return nil, err
+		}
+		return config.Store.Open(ctx, key)
+	}
 	path, err := resolveRef(config, ref)
 	if err != nil {
 		return nil, err
@@ -443,7 +439,14 @@ func OpenStored(config Config, ref string) (io.ReadCloser, error) {
 	return os.Open(path)
 }
 
-func StoredExists(config Config, ref string) (bool, error) {
+func StoredExists(ctx context.Context, config Config, ref string) (bool, error) {
+	if config.Store != nil {
+		key, err := s3BodyKey(ref)
+		if err != nil {
+			return false, err
+		}
+		return config.Store.Exists(ctx, key)
+	}
 	path, err := resolveRef(config, ref)
 	if err != nil {
 		return false, err
@@ -461,12 +464,23 @@ func StoredExists(config Config, ref string) (bool, error) {
 // InstallStored atomically installs an archived on-disk body. Existing files
 // are kept so importing the same archive twice is idempotent and cannot
 // overwrite an already referenced artifact.
-func InstallStored(config Config, ref string, source io.Reader) error {
+func InstallStored(ctx context.Context, config Config, ref string, source io.Reader) error {
+	if config.Store != nil {
+		key, err := s3BodyKey(ref)
+		if err != nil {
+			return err
+		}
+		err = config.Store.Put(ctx, key, "application/octet-stream", source)
+		if errors.Is(err, fs.ErrExist) {
+			return nil
+		}
+		return err
+	}
 	path, err := resolveRef(config, ref)
 	if err != nil {
 		return err
 	}
-	if exists, existsErr := StoredExists(config, ref); existsErr != nil {
+	if exists, existsErr := StoredExists(ctx, config, ref); existsErr != nil {
 		return existsErr
 	} else if exists {
 		return nil
@@ -498,7 +512,7 @@ func InstallStored(config Config, ref string, source io.Reader) error {
 	}
 	if err := os.Link(tempPath, path); err != nil {
 		_ = os.Remove(tempPath)
-		if exists, existsErr := StoredExists(config, ref); existsErr == nil && exists {
+		if exists, existsErr := StoredExists(ctx, config, ref); existsErr == nil && exists {
 			return nil
 		}
 		return err
@@ -507,21 +521,38 @@ func InstallStored(config Config, ref string, source io.Reader) error {
 	return nil
 }
 
-func Delete(config Config, ref string) error {
-	path, err := resolveRef(config, ref)
+// CanonicalRef normalizes relay body references for the ZIP and S3 layouts.
+// References generated by Octopus already use forward slashes.
+func CanonicalRef(ref string) (string, error) {
+	clean := path.Clean(strings.ReplaceAll(strings.TrimSpace(ref), "\\", "/"))
+	if err := objectstore.ValidateKey(clean); err != nil {
+		return "", err
+	}
+	return clean, nil
+}
+
+func s3BodyKey(ref string) (string, error) {
+	canonical, err := CanonicalRef(ref)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
+	return objectstore.RelayBodies + canonical, nil
 }
 
 // Sweep removes external files that are not referenced by the supplied set.
 // It also removes stale temporary captures. This is intended for startup or a
 // low-frequency maintenance pass, not every request.
-func Sweep(config Config, refs map[string]struct{}, tempAge time.Duration) (int, error) {
+func Sweep(ctx context.Context, config Config, refs map[string]struct{}, tempAge time.Duration) (int, error) {
+	if config.Store != nil {
+		cutoff := time.Now().Add(-tempAge)
+		removed, err := config.Store.Sweep(ctx, objectstore.RelayBodies, cutoff, func(ref string) bool {
+			_, referenced := refs[ref]
+			return referenced || !isBodyFile(ref)
+		})
+		staged, stageErr := config.Store.Sweep(ctx, objectstore.Staging, cutoff, nil)
+		return removed + staged, errors.Join(err, stageErr)
+	}
+
 	config = config.WithDefaults()
 	root, err := filepath.Abs(config.Directory)
 	if err != nil {
@@ -548,8 +579,7 @@ func Sweep(config Config, refs map[string]struct{}, tempAge time.Duration) (int,
 			return infoErr
 		}
 		isTemp := strings.HasPrefix(name, ".octopus-body-") && strings.HasSuffix(name, ".tmp")
-		isBody := strings.HasSuffix(strings.ToLower(name), ".gz") || strings.HasSuffix(strings.ToLower(name), ".body")
-		if !isTemp && !isBody {
+		if !isTemp && !isBodyFile(name) {
 			return nil
 		}
 		if isTemp {
@@ -572,6 +602,11 @@ func Sweep(config Config, refs map[string]struct{}, tempAge time.Duration) (int,
 		return nil
 	})
 	return removed, err
+}
+
+func isBodyFile(name string) bool {
+	name = strings.ToLower(name)
+	return strings.HasSuffix(name, ".gz") || strings.HasSuffix(name, ".body")
 }
 
 func resolveRef(config Config, ref string) (string, error) {

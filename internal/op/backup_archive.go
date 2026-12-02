@@ -4,11 +4,8 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"path/filepath"
 	"strings"
 
 	"github.com/bluelightgit/octopus/internal/body"
@@ -22,36 +19,31 @@ const relayBodyArchivePrefix = "relay-bodies/"
 // dump keeps the original body references, so restoring this archive does not
 // require rewriting the log rows.
 func DBExportArchive(ctx context.Context, includeLogs, includeStats, includeBodyFiles bool, destination io.Writer) error {
+	relayBodyArchiveLock.RLock()
+	defer relayBodyArchiveLock.RUnlock()
 	dump, err := DBExportAll(ctx, includeLogs, includeStats)
 	if err != nil {
 		return err
 	}
+	config := relayBodyStorageConfig()
 	var refs map[string]struct{}
 	if includeLogs && includeBodyFiles {
-		config := relayBodyStorageConfig()
-		refs, err = relayBodyRefsForDump(config, dump.RelayLogs)
+		refs, err = relayBodyRefsForDump(dump.RelayLogs)
 		if err != nil {
 			return err
 		}
 		for ref := range refs {
-			stored, openErr := body.OpenStored(config, ref)
-			if openErr != nil {
-				return fmt.Errorf("open relay body %q for export: %w", ref, openErr)
+			exists, err := body.StoredExists(ctx, config, ref)
+			if err != nil {
+				return fmt.Errorf("check relay body %q for export: %w", ref, err)
 			}
-			if closeErr := stored.Close(); closeErr != nil {
-				return fmt.Errorf("close relay body %q during export: %w", ref, closeErr)
+			if !exists {
+				return fmt.Errorf("database export is missing relay body %q", ref)
 			}
 		}
 	}
 
 	archive := zip.NewWriter(destination)
-	closed := false
-	defer func() {
-		if !closed {
-			_ = archive.Close()
-		}
-	}()
-
 	dumpFile, err := archive.Create("database.json")
 	if err != nil {
 		return fmt.Errorf("create database dump entry: %w", err)
@@ -61,12 +53,11 @@ func DBExportArchive(ctx context.Context, includeLogs, includeStats, includeBody
 	}
 
 	if includeLogs && includeBodyFiles {
-		config := relayBodyStorageConfig()
 		for ref := range refs {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			stored, err := body.OpenStored(config, ref)
+			stored, err := body.OpenStored(ctx, config, ref)
 			if err != nil {
 				return fmt.Errorf("open relay body %q for export: %w", ref, err)
 			}
@@ -89,7 +80,6 @@ func DBExportArchive(ctx context.Context, includeLogs, includeStats, includeBody
 	if err := archive.Close(); err != nil {
 		return fmt.Errorf("close database export archive: %w", err)
 	}
-	closed = true
 	return nil
 }
 
@@ -100,6 +90,8 @@ func DBImportArchive(ctx context.Context, source io.ReaderAt, size int64) (*mode
 	if source == nil || size <= 0 {
 		return nil, fmt.Errorf("empty database archive")
 	}
+	relayBodyArchiveLock.RLock()
+	defer relayBodyArchiveLock.RUnlock()
 	archive, err := zip.NewReader(source, size)
 	if err != nil {
 		return nil, fmt.Errorf("read database archive: %w", err)
@@ -137,7 +129,7 @@ func DBImportArchive(ctx context.Context, source io.ReaderAt, size int64) (*mode
 	if dump.IncludeLogs {
 		logs = dump.RelayLogs
 	}
-	requiredRefs, err := relayBodyRefsForDump(config, logs)
+	requiredRefs, err := relayBodyRefsForDump(logs)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +141,7 @@ func DBImportArchive(ctx context.Context, source io.ReaderAt, size int64) (*mode
 		if !strings.HasPrefix(file.Name, relayBodyArchivePrefix) {
 			return nil, fmt.Errorf("unsupported database archive entry %q", file.Name)
 		}
-		ref, err := canonicalRelayBodyRef(strings.TrimPrefix(file.Name, relayBodyArchivePrefix))
+		ref, err := body.CanonicalRef(strings.TrimPrefix(file.Name, relayBodyArchivePrefix))
 		if err != nil {
 			return nil, fmt.Errorf("invalid relay body archive entry %q: %w", file.Name, err)
 		}
@@ -166,7 +158,7 @@ func DBImportArchive(ctx context.Context, source io.ReaderAt, size int64) (*mode
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if exists, existsErr := body.StoredExists(config, ref); existsErr != nil {
+		if exists, existsErr := body.StoredExists(ctx, config, ref); existsErr != nil {
 			return nil, fmt.Errorf("check relay body %q before import: %w", ref, existsErr)
 		} else if exists {
 			continue
@@ -179,7 +171,7 @@ func DBImportArchive(ctx context.Context, source io.ReaderAt, size int64) (*mode
 		if openErr != nil {
 			return nil, fmt.Errorf("open relay body archive entry %q: %w", ref, openErr)
 		}
-		installErr := body.InstallStored(config, ref, bodyReader)
+		installErr := body.InstallStored(ctx, config, ref, bodyReader)
 		closeErr := bodyReader.Close()
 		if installErr != nil {
 			return nil, fmt.Errorf("install relay body %q: %w", ref, installErr)
@@ -192,45 +184,19 @@ func DBImportArchive(ctx context.Context, source io.ReaderAt, size int64) (*mode
 	return DBImportIncremental(ctx, &dump)
 }
 
-func relayBodyRefsForDump(config body.Config, logs []model.RelayLog) (map[string]struct{}, error) {
+func relayBodyRefsForDump(logs []model.RelayLog) (map[string]struct{}, error) {
 	refs := make(map[string]struct{})
 	for _, relayLog := range logs {
 		for _, ref := range []string{relayLog.RequestBodyRef, relayLog.ResponseBodyRef} {
 			if strings.TrimSpace(ref) == "" {
 				continue
 			}
-			canonical, err := canonicalRelayBodyRef(ref)
+			canonical, err := body.CanonicalRef(ref)
 			if err != nil {
 				return nil, fmt.Errorf("invalid relay body reference %q: %w", ref, err)
-			}
-			if _, err := body.OpenStored(config, canonical); err != nil {
-				// During import, the target file may not exist yet. The same call
-				// here is only for reference/path validation, so ignore not-found.
-				if !isNotExistError(err) {
-					return nil, fmt.Errorf("validate relay body reference %q: %w", ref, err)
-				}
 			}
 			refs[canonical] = struct{}{}
 		}
 	}
 	return refs, nil
-}
-
-func canonicalRelayBodyRef(ref string) (string, error) {
-	ref = strings.TrimSpace(ref)
-	if ref == "" {
-		return "", fmt.Errorf("empty relay body reference")
-	}
-	if filepath.IsAbs(ref) {
-		return "", fmt.Errorf("absolute relay body reference is not allowed")
-	}
-	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(ref)))
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
-		return "", fmt.Errorf("relay body reference escapes storage directory")
-	}
-	return clean, nil
-}
-
-func isNotExistError(err error) bool {
-	return err != nil && errors.Is(err, fs.ErrNotExist)
 }

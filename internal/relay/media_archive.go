@@ -12,16 +12,13 @@ import (
 )
 
 func newMediaArchive() *body.Capture {
-	config := conf.AppConfig.RelayBodyStorage.WithDefaults()
-	if !config.Enabled || !config.CaptureMedia {
+	storage := conf.AppConfig.RelayBodyStorage
+	if !storage.Enabled || !storage.CaptureMedia {
 		return nil
 	}
-	return body.NewCapture(body.Config{
-		Enabled:      true,
-		ExternalOnly: true,
-		Directory:    config.Directory,
-		Compression:  config.Compression,
-	})
+	config := storage.BodyConfig()
+	config.ExternalOnly = true
+	return body.NewCapture(config)
 }
 
 func (m *RelayMetrics) archiveMediaHTTP(c *gin.Context, request *body.Capture) {
@@ -43,7 +40,9 @@ func (m *RelayMetrics) archiveMediaWebSocket() {
 	m.mediaResponseArchive = newMediaArchive()
 }
 
-func (m *RelayMetrics) discardMediaArchives() {
+func (m *RelayMetrics) discardBodyCaptures() {
+	m.requestBodyCapture.Discard()
+	m.responseBodyCapture.Discard()
 	m.mediaRequestArchive.Discard()
 	m.mediaResponseArchive.Discard()
 }

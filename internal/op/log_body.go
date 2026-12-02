@@ -6,8 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
+	"io/fs"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bluelightgit/octopus/internal/body"
@@ -29,15 +30,10 @@ type relayLogBodyRefs struct {
 	ResponseBodyRef string `gorm:"column:response_body_ref"`
 }
 
+var relayBodyArchiveLock sync.RWMutex
+
 func relayBodyStorageConfig() body.Config {
-	config := conf.AppConfig.RelayBodyStorage.WithDefaults()
-	return body.Config{
-		Enabled:         config.Enabled,
-		Directory:       config.Directory,
-		InlineMaxBytes:  config.InlineMaxBytes,
-		PreviewMaxBytes: config.PreviewMaxBytes,
-		Compression:     config.Compression,
-	}
+	return conf.AppConfig.RelayBodyStorage.BodyConfig()
 }
 
 // RelayLogGet returns a log from the in-memory tail first, then the database.
@@ -82,9 +78,13 @@ func RelayLogBodyOpen(ctx context.Context, id int64, kind string) (io.ReadCloser
 		return nil, relayLog, err
 	}
 	if ref != "" {
-		reader, openErr := body.Open(relayBodyStorageConfig(), ref)
+		config := relayBodyStorageConfig()
+		reader, openErr := body.Open(ctx, config, ref)
 		if openErr != nil {
-			return nil, relayLog, fmt.Errorf("%w: %v", ErrRelayLogBodyNotFound, openErr)
+			if config.Store == nil || errors.Is(openErr, fs.ErrNotExist) {
+				return nil, relayLog, fmt.Errorf("%w: %v", ErrRelayLogBodyNotFound, openErr)
+			}
+			return nil, relayLog, fmt.Errorf("open relay log body: %w", openErr)
 		}
 		return reader, relayLog, nil
 	}
@@ -124,6 +124,11 @@ func relayLogBodyFields(relayLog *model.RelayLog, kind string) (content, encodin
 // includes the in-memory tail so a just-finished request is never removed
 // before its cache row is flushed.
 func RelayLogBodySweep(ctx context.Context) (int, error) {
+	// A later maintenance pass can reclaim objects when an archive operation finishes.
+	if !relayBodyArchiveLock.TryLock() {
+		return 0, nil
+	}
+	defer relayBodyArchiveLock.Unlock()
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -140,6 +145,7 @@ func RelayLogBodySweep(ctx context.Context) (int, error) {
 	result := db.GetReadDB().WithContext(ctx).
 		Model(&model.RelayLog{}).
 		Select("request_body_ref, response_body_ref").
+		Where("request_body_ref <> '' OR response_body_ref <> ''").
 		Find(&rows)
 	if result.Error != nil {
 		return 0, result.Error
@@ -152,13 +158,11 @@ func RelayLogBodySweep(ctx context.Context) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	return body.Sweep(relayBodyStorageConfig(), refs, 24*time.Hour)
+	return body.Sweep(ctx, relayBodyStorageConfig(), refs, 24*time.Hour)
 }
 
 func addRelayBodyRef(refs map[string]struct{}, ref string) {
-	ref = strings.TrimSpace(ref)
-	if ref == "" {
-		return
+	if canonical, err := body.CanonicalRef(ref); err == nil {
+		refs[canonical] = struct{}{}
 	}
-	refs[filepath.ToSlash(filepath.Clean(filepath.FromSlash(ref)))] = struct{}{}
 }

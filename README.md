@@ -147,7 +147,9 @@ Set `relay_body_storage.enabled` to `false` to disable external body files. In t
 
 The body download endpoint is `GET /api/v1/log/:id/body?kind=request` or `kind=response` and requires admin authentication.
 
-Set `relay_body_storage.capture_media` to `true` and restart the server to archive the original media bodies from new calls in the same directory. Log details continue to display the summary and the download action streams the separate file. HTTP archives preserve JSON spacing, multipart boundaries and file bytes, and the SSE bytes written to the client. Downloads supply `X-Original-Content-Type` when available, including the multipart boundary. Realtime and Responses image-generation WebSockets export separate request and response JSON Lines files. Each line records one application message with `message_type` and `payload_base64`. Decode the Base64 field to recover the original message bytes.
+Set `relay_body_storage.capture_media` to `true` and restart the server to archive the original media bodies from new calls in the configured body store. Log details continue to display the summary and the download action streams the separate file. HTTP archives preserve JSON spacing, multipart boundaries and file bytes, and the SSE bytes written to the client. Downloads supply `X-Original-Content-Type` when available, including the multipart boundary. Realtime and Responses image-generation WebSockets export separate request and response JSON Lines files. Each line records one application message with `message_type` and `payload_base64`. Decode the Base64 field to recover the original message bytes.
+
+To use AWS S3 or a compatible service such as RustFS, see the [S3 file storage setup](docs/s3-storage.md) for the configuration, historical body migration, and backup endpoints.
 
 **SQLite Background Maintenance:**
 

@@ -238,22 +238,14 @@ func (m *RelayMetrics) AppendClientResponseChunk(chunk []byte) {
 }
 
 func newRelayBodyCapture(legacyInlineMax int) *body.Capture {
-	config := conf.AppConfig.RelayBodyStorage.WithDefaults()
-	inlineMax := config.InlineMaxBytes
-	previewMax := config.PreviewMaxBytes
+	config := conf.AppConfig.RelayBodyStorage.BodyConfig()
 	if !config.Enabled {
 		// Preserve the old environment-variable behavior when the new external
 		// storage feature is explicitly disabled.
-		inlineMax = int64(legacyInlineMax)
-		previewMax = inlineMax
+		config.InlineMaxBytes = int64(legacyInlineMax)
+		config.PreviewMaxBytes = config.InlineMaxBytes
 	}
-	return body.NewCapture(body.Config{
-		Enabled:         config.Enabled,
-		Directory:       config.Directory,
-		InlineMaxBytes:  inlineMax,
-		PreviewMaxBytes: previewMax,
-		Compression:     config.Compression,
-	})
+	return body.NewCapture(config)
 }
 
 func finishRelayBodyCapture(capture *body.Capture, kind string) body.Artifact {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/bluelightgit/octopus/internal/objectstore"
 	"github.com/bluelightgit/octopus/internal/utils/log"
 	"github.com/spf13/viper"
 )
@@ -27,12 +28,15 @@ type Database struct {
 // and response bodies. Small bodies remain inline in relay_logs; larger bodies
 // keep a bounded preview in SQLite and store the complete bytes externally.
 type RelayBodyStorage struct {
-	Enabled         bool   `mapstructure:"enabled"`
-	CaptureMedia    bool   `mapstructure:"capture_media"`
-	Directory       string `mapstructure:"directory"`
-	InlineMaxBytes  int64  `mapstructure:"inline_max_bytes"`
-	PreviewMaxBytes int64  `mapstructure:"preview_max_bytes"`
-	Compression     string `mapstructure:"compression"`
+	Enabled         bool               `mapstructure:"enabled"`
+	CaptureMedia    bool               `mapstructure:"capture_media"`
+	Backend         string             `mapstructure:"backend"`
+	S3              objectstore.Config `mapstructure:"s3"`
+	Directory       string             `mapstructure:"directory"`
+	InlineMaxBytes  int64              `mapstructure:"inline_max_bytes"`
+	PreviewMaxBytes int64              `mapstructure:"preview_max_bytes"`
+	Compression     string             `mapstructure:"compression"`
+	objects         *objectstore.Store
 }
 
 const (
@@ -145,7 +149,12 @@ func Load(path string) error {
 	if err := viper.ReadInConfig(); err == nil {
 		log.Infof("Using config file: %s", viper.ConfigFileUsed())
 	} else {
-		if _, ok := err.(viper.ConfigFileNotFoundError); ok {
+		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
+			return fmt.Errorf("error reading config file: %w", err)
+		}
+		// External DB and S3 deployments can use environment-only configuration.
+		if strings.EqualFold(viper.GetString("database.type"), "sqlite") &&
+			strings.EqualFold(viper.GetString("relay_body_storage.backend"), "local") {
 			log.Infof("Config file not found, creating default config")
 			if err := os.MkdirAll("data", 0755); err != nil {
 				log.Errorf("Failed to create data directory: %v", err)
@@ -153,8 +162,6 @@ func Load(path string) error {
 			if err := viper.SafeWriteConfigAs("data/config.json"); err != nil {
 				log.Errorf("Failed to create default config: %v", err)
 			}
-		} else {
-			return fmt.Errorf("error reading config file: %w", err)
 		}
 	}
 
@@ -172,6 +179,12 @@ func setDefaults() {
 	viper.SetDefault("log.level", "info")
 	viper.SetDefault("relay_body_storage.enabled", true)
 	viper.SetDefault("relay_body_storage.capture_media", false)
+	viper.SetDefault("relay_body_storage.backend", "local")
+	viper.SetDefault("relay_body_storage.s3.bucket", "")
+	viper.SetDefault("relay_body_storage.s3.prefix", "octopus")
+	viper.SetDefault("relay_body_storage.s3.region", "")
+	viper.SetDefault("relay_body_storage.s3.endpoint", "")
+	viper.SetDefault("relay_body_storage.s3.path_style", false)
 	viper.SetDefault("relay_body_storage.directory", DefaultRelayBodyStorageDirectory)
 	viper.SetDefault("relay_body_storage.inline_max_bytes", DefaultRelayBodyStorageInlineMaxBytes)
 	viper.SetDefault("relay_body_storage.preview_max_bytes", DefaultRelayBodyStoragePreviewMaxBytes)

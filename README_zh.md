@@ -147,7 +147,9 @@ Relay 日志只保存客户端发送的原始请求体和最终返回给客户�
 
 正文下载接口为 `GET /api/v1/log/:id/body?kind=request` 或 `kind=response`，需要管理端鉴权。
 
-将 `relay_body_storage.capture_media` 设为 `true` 并重启，即可将新请求的媒体原文归档到同一个目录。日志详情仍显示摘要，下载按钮读取独立文件。HTTP 归档保留 JSON、multipart 边界和文件字节、客户端收到的 SSE 字节流。下载响应的 `X-Original-Content-Type` 可用于识别已有的原始正文类型，包括 multipart 的 `boundary`。Realtime 和 Responses 生图 WebSocket 的上下行正文各导出一个 JSON Lines 文件，每行的 `message_type` 和 `payload_base64` 记录一条应用消息。对 `payload_base64` 解码即可得到原始消息字节。
+将 `relay_body_storage.capture_media` 设为 `true` 并重启，即可将新请求的媒体原文归档到配置的文件仓库。日志详情仍显示摘要，下载按钮读取独立文件。HTTP 归档保留 JSON、multipart 边界和文件字节、客户端收到的 SSE 字节流。下载响应的 `X-Original-Content-Type` 可用于识别已有的原始正文类型，包括 multipart 的 `boundary`。Realtime 和 Responses 生图 WebSocket 的上下行正文各导出一个 JSON Lines 文件，每行的 `message_type` 和 `payload_base64` 记录一条应用消息。对 `payload_base64` 解码即可得到原始消息字节。
+
+如需接入 AWS S3 或 RustFS 等兼容对象存储，可参考 [S3 文件存储配置](docs/s3-storage.md)，包括历史原文迁移、备份恢复和免持久卷部署。
 
 **SQLite 后台维护：**
 
