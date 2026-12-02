@@ -89,3 +89,36 @@ func TestIsSQLiteBusyError(t *testing.T) {
 		t.Fatal("context cancellation must not be classified as sqlite busy")
 	}
 }
+
+func TestRelayLogWithoutPersistenceReleasesEvictedCache(t *testing.T) {
+	key := model.SettingKeyRelayLogKeepEnabled
+	previousSetting, hasSetting := settingCache.Get(key)
+	settingCache.Set(key, "false")
+	previousCache := relayLogCache
+	oldCache := make([]model.RelayLog, relayLogMaxSizeNoDB-1, relayLogMaxSizeNoDB)
+	for i := range oldCache {
+		oldCache[i].ID = int64(i + 1)
+	}
+	relayLogCache = oldCache
+	t.Cleanup(func() {
+		relayLogCache = previousCache
+		if hasSetting {
+			settingCache.Set(key, previousSetting)
+		} else {
+			settingCache.Del(key)
+		}
+	})
+
+	if err := RelayLogAdd(context.Background(), model.RelayLog{RequestContent: "newest"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(relayLogCache) != relayLogMaxSizeNoDB/2 {
+		t.Fatalf("retained %d logs", len(relayLogCache))
+	}
+	if &relayLogCache[0] == &oldCache[relayLogMaxSizeNoDB/2] {
+		t.Fatal("log cache still holds the backing array containing evicted logs")
+	}
+	if oldest, newest := relayLogCache[0], relayLogCache[len(relayLogCache)-1]; oldest.ID != relayLogMaxSizeNoDB/2+1 || newest.RequestContent != "newest" {
+		t.Fatalf("cache retained the wrong entries: oldest ID=%d, newest body=%q", oldest.ID, newest.RequestContent)
+	}
+}

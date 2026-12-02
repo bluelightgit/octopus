@@ -140,19 +140,35 @@ func RelayLogAdd(ctx context.Context, relayLog model.RelayLog) error {
 
 	relayLogCacheLock.Lock()
 	relayLogCache = append(relayLogCache, relayLog)
-	if len(relayLogCache) >= maxSize {
+	cacheSize := len(relayLogCache)
+	relayLogCacheLock.Unlock()
+	if cacheSize >= maxSize {
 		if enabled {
-			relayLogCacheLock.Unlock()
 			return relayLogFlushToDB(ctx)
 		}
-		// 如果未启用日志保存，移除最旧的日志，保留最新的日志用于实时查询
-		keepSize := maxSize / 2
-		if len(relayLogCache) > keepSize {
-			relayLogCache = relayLogCache[len(relayLogCache)-keepSize:]
-		}
+		trimRelayLogCache(maxSize)
 	}
-	relayLogCacheLock.Unlock()
 	return nil
+}
+
+func trimRelayLogCache(threshold int) {
+	// A flush removes rows by position after its database write. Keep that
+	// snapshot's prefix stable until the flush finishes.
+	relayLogFlushLock.Lock()
+	defer relayLogFlushLock.Unlock()
+	if enabled, err := SettingGetBool(model.SettingKeyRelayLogKeepEnabled); err != nil || enabled {
+		return
+	}
+
+	relayLogCacheLock.Lock()
+	defer relayLogCacheLock.Unlock()
+	if len(relayLogCache) >= threshold {
+		// A fresh backing array releases references to discarded log bodies.
+		keepSize := relayLogMaxSizeNoDB / 2
+		recent := make([]model.RelayLog, keepSize, relayLogMaxSizeNoDB)
+		copy(recent, relayLogCache[len(relayLogCache)-keepSize:])
+		relayLogCache = recent
+	}
 }
 
 func RelayLogSaveDBTask(ctx context.Context) error {
@@ -180,13 +196,7 @@ func relayLogSaveDB(ctx context.Context) error {
 		return nil
 	}
 
-	// 如果未启用日志保存，检查缓存大小，如果超过限制则清理旧日志
-	relayLogCacheLock.Lock()
-	if len(relayLogCache) > relayLogMaxSizeNoDB {
-		keepSize := relayLogMaxSizeNoDB / 2
-		relayLogCache = relayLogCache[len(relayLogCache)-keepSize:]
-	}
-	relayLogCacheLock.Unlock()
+	trimRelayLogCache(relayLogMaxSizeNoDB + 1)
 	if removed, sweepErr := RelayLogBodySweep(ctx); sweepErr != nil {
 		log.Warnf("failed to sweep relay body storage with log persistence disabled: %v", sweepErr)
 	} else if removed > 0 {
