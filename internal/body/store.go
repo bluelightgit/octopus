@@ -31,6 +31,7 @@ const (
 // to the external store by Capture.
 type Config struct {
 	Enabled         bool
+	ExternalOnly    bool
 	Directory       string
 	InlineMaxBytes  int64
 	PreviewMaxBytes int64
@@ -49,6 +50,10 @@ func (c Config) WithDefaults() Config {
 	}
 	if c.PreviewMaxBytes > c.InlineMaxBytes {
 		c.PreviewMaxBytes = c.InlineMaxBytes
+	}
+	if c.ExternalOnly {
+		c.InlineMaxBytes = 0
+		c.PreviewMaxBytes = 0
 	}
 	switch strings.ToLower(strings.TrimSpace(c.Compression)) {
 	case "", CompressionGzip:
@@ -120,7 +125,13 @@ func (c *Capture) Write(p []byte) error {
 	c.preview = appendPrefix(c.preview, p, c.config.PreviewMaxBytes)
 
 	if c.external {
-		return c.writeExternal(p)
+		if err := c.writeExternal(p); err != nil {
+			c.storageErr = err
+			c.abortExternal()
+			c.inline = cloneBytes(c.preview)
+			return err
+		}
+		return nil
 	}
 
 	inlineLimit := c.config.InlineMaxBytes

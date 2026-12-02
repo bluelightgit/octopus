@@ -121,6 +121,8 @@ function RelayBodyActions({
     const content = kind === 'request' ? log.request_content : log.response_content;
     const size = kind === 'request' ? log.request_body_size : log.response_body_size;
     const available = Boolean(content) || Boolean(size && size > 0);
+    const ref = kind === 'request' ? log.request_body_ref : log.response_body_ref;
+    const downloadAvailable = log.media_body_summary ? Boolean(ref) : available;
 
     const handleCopy = async (event: React.MouseEvent<HTMLButtonElement>) => {
         event.preventDefault();
@@ -153,7 +155,7 @@ function RelayBodyActions({
     const handleDownload = async (event: React.MouseEvent<HTMLButtonElement>) => {
         event.preventDefault();
         event.stopPropagation();
-        if (!available) {
+        if (!downloadAvailable) {
             toast.error(t('bodyUnavailable'));
             return;
         }
@@ -196,11 +198,11 @@ function RelayBodyActions({
             >
                 {isBusy ? <Loader2 className="size-3.5 animate-spin" /> : copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
             </button>
-            {!log.media_body_summary && (
+            {(!log.media_body_summary || downloadAvailable) && (
                 <button
                     type="button"
                     onClick={handleDownload}
-                    disabled={isBusy || !available}
+                    disabled={isBusy || !downloadAvailable}
                     aria-label={t('downloadBody')}
                     title={t('downloadBody')}
                     className={buttonClass}
@@ -641,7 +643,7 @@ export function LogCard({ log }: { log: RelayLog }) {
                                                 <Send className="size-4 text-green-500" />
                                                 <span className="text-sm font-medium text-card-foreground">{t(log.media_body_summary ? 'mediaRequestSummary' : 'requestContent')}</span>
                                                 <div className="ml-auto flex items-center gap-1">
-                                                    {(log.request_content_truncated || log.request_body_ref) && (
+                                                    {!log.media_body_summary && (log.request_content_truncated || log.request_body_ref) && (
                                                         <Badge variant="outline" className="text-[10px] text-amber-600 dark:text-amber-400">
                                                             {t('bodyPreviewOnly')}
                                                         </Badge>
@@ -661,7 +663,7 @@ export function LogCard({ log }: { log: RelayLog }) {
                                                 <DeferredJsonContent
                                                     content={log.request_content}
                                                     fallbackText={t('noRequestContent')}
-                                                    truncated={!!log.request_content_truncated || !!log.request_body_ref}
+                                                    truncated={!log.media_body_summary && (!!log.request_content_truncated || !!log.request_body_ref)}
                                                 />
                                             </div>
                                         </div>
@@ -670,7 +672,7 @@ export function LogCard({ log }: { log: RelayLog }) {
                                                 <MessageSquare className="size-4 text-purple-500" />
                                                 <span className="text-sm font-medium text-card-foreground">{t(log.media_body_summary ? 'mediaResponseSummary' : 'responseContent')}</span>
                                                 <div className="ml-auto flex items-center gap-1">
-                                                    {(log.response_content_truncated || log.response_body_ref) && (
+                                                    {!log.media_body_summary && (log.response_content_truncated || log.response_body_ref) && (
                                                         <Badge variant="outline" className="text-[10px] text-amber-600 dark:text-amber-400">
                                                             {t('bodyPreviewOnly')}
                                                         </Badge>
@@ -690,7 +692,7 @@ export function LogCard({ log }: { log: RelayLog }) {
                                                 <DeferredJsonContent
                                                     content={log.response_content}
                                                     fallbackText={t('noResponseContent')}
-                                                    truncated={!!log.response_content_truncated || !!log.response_body_ref}
+                                                    truncated={!log.media_body_summary && (!!log.response_content_truncated || !!log.response_body_ref)}
                                                 />
                                             </div>
                                         </div>

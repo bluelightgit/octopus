@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/bluelightgit/octopus/internal/db"
 	"github.com/bluelightgit/octopus/internal/model"
 	"github.com/bluelightgit/octopus/internal/op"
+	"github.com/bluelightgit/octopus/internal/server/auth"
 	"github.com/bluelightgit/octopus/internal/server/router"
 	"github.com/bluelightgit/octopus/internal/transformer/outbound"
 	"github.com/gin-gonic/gin"
@@ -29,6 +31,9 @@ var registeredTestEngine = sync.OnceValues(func() (*gin.Engine, error) {
 
 func TestOpenAIMediaRoutesAuthenticateAndForwardMultipart(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	previousStorage := conf.AppConfig.RelayBodyStorage
+	conf.AppConfig.RelayBodyStorage = conf.RelayBodyStorage{Enabled: true, CaptureMedia: true, Directory: t.TempDir()}
+	t.Cleanup(func() { conf.AppConfig.RelayBodyStorage = previousStorage })
 	ctx := context.Background()
 	if err := db.InitDB("sqlite", filepath.Join(t.TempDir(), "test.db"), false); err != nil {
 		t.Fatal(err)
@@ -45,6 +50,7 @@ func TestOpenAIMediaRoutesAuthenticateAndForwardMultipart(t *testing.T) {
 	}
 	audio := bytes.Repeat([]byte{0, 1, 2, 3, 4}, 230000)
 	var upstreamCalls atomic.Int32
+	const upstreamResult = `{"text":"hello transcription","usage":{"type":"duration","seconds":2.5}}`
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamCalls.Add(1)
 		if r.URL.Path != "/v1/audio/transcriptions" || r.Header.Get("Authorization") != "Bearer provider-audio" || r.Header.Get("X-API-Key") != "" {
@@ -71,7 +77,7 @@ func TestOpenAIMediaRoutesAuthenticateAndForwardMultipart(t *testing.T) {
 			t.Errorf("upstream file mismatch: %q size=%d error=%v", header.Filename, len(data), err)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"text":"hello transcription","usage":{"type":"duration","seconds":2.5}}`)
+		_, _ = io.WriteString(w, upstreamResult)
 	}))
 	defer upstream.Close()
 	channel := model.Channel{
@@ -108,6 +114,7 @@ func TestOpenAIMediaRoutesAuthenticateAndForwardMultipart(t *testing.T) {
 	if err := form.Close(); err != nil {
 		t.Fatal(err)
 	}
+	payload.WriteString("original multipart epilogue\r\n")
 	engine, err := registeredTestEngine()
 	if err != nil {
 		t.Fatal(err)
@@ -156,5 +163,33 @@ func TestOpenAIMediaRoutesAuthenticateAndForwardMultipart(t *testing.T) {
 	entry := entries[0]
 	if !entry.MediaBodySummary || !strings.Contains(entry.RequestContent, `"file_count":1`) || strings.Contains(entry.RequestContent, "test.wav") || !strings.Contains(entry.ResponseContent, `"transcript_preview":"hello transcription"`) || !strings.Contains(entry.ResponseContent, `"seconds":2.5`) {
 		t.Fatalf("unexpected transcription log: %+v", entry)
+	}
+	if entry.RequestBodyRef == "" || entry.ResponseBodyRef == "" {
+		t.Fatal("transcription originals were not archived")
+	}
+	token, _, err := auth.GenerateJWTToken(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct {
+		kind, contentType string
+		body              []byte
+	}{
+		{"request", form.FormDataContentType(), payload.Bytes()},
+		{"response", "application/json", []byte(upstreamResult)},
+	} {
+		url := fmt.Sprintf("/api/v1/log/%d/body?kind=%s", entry.ID, want.kind)
+		req := httptest.NewRequest(http.MethodGet, url, nil)
+		unauthed := httptest.NewRecorder()
+		engine.ServeHTTP(unauthed, req)
+		if unauthed.Code == http.StatusOK {
+			t.Fatalf("unauthenticated %s download succeeded", want.kind)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		download := httptest.NewRecorder()
+		engine.ServeHTTP(download, req)
+		if download.Code != http.StatusOK || !bytes.Equal(download.Body.Bytes(), want.body) || download.Header().Get("X-Original-Content-Type") != want.contentType {
+			t.Fatalf("%s archive mismatch: HTTP %d bytes=%d want=%d type=%q", want.kind, download.Code, download.Body.Len(), len(want.body), download.Header().Get("X-Original-Content-Type"))
+		}
 	}
 }

@@ -77,10 +77,6 @@ func RelayLogBodyOpen(ctx context.Context, id int64, kind string) (io.ReadCloser
 	if err != nil {
 		return nil, nil, err
 	}
-	if relayLog.MediaBodySummary {
-		return nil, relayLog, ErrRelayLogBodyNotFound
-	}
-
 	content, encoding, ref, size, err := relayLogBodyFields(relayLog, kind)
 	if err != nil {
 		return nil, relayLog, err
@@ -91,6 +87,9 @@ func RelayLogBodyOpen(ctx context.Context, id int64, kind string) (io.ReadCloser
 			return nil, relayLog, fmt.Errorf("%w: %v", ErrRelayLogBodyNotFound, openErr)
 		}
 		return reader, relayLog, nil
+	}
+	if relayLog.MediaBodySummary {
+		return nil, relayLog, ErrRelayLogBodyNotFound
 	}
 
 	if content == "" {

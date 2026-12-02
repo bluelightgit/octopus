@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bluelightgit/octopus/internal/activity"
+	bodystore "github.com/bluelightgit/octopus/internal/body"
 	"github.com/bluelightgit/octopus/internal/helper"
 	dbmodel "github.com/bluelightgit/octopus/internal/model"
 	"github.com/bluelightgit/octopus/internal/relay/balancer"
@@ -48,12 +49,25 @@ func HandleOpenAIMedia(protocol outbound.OutboundType, c *gin.Context) {
 		resp.Error(c, http.StatusUnsupportedMediaType, "unsupported media request content type")
 		return
 	}
+	archive := newMediaArchive()
+	defer archive.Discard()
+	if archive != nil {
+		original := c.Request.Body
+		c.Request.Body = mediaArchiveReader{Reader: io.TeeReader(original, mediaArchiveWriter{archive: archive}), Closer: original}
+	}
 	body, status, err := parseMediaBody(c.Writer, c.Request, contentType, endpoint.maxBodyBytes)
 	if err != nil {
 		resp.Error(c, status, err.Error())
 		return
 	}
 	defer body.close()
+	if archive != nil && body.form != nil {
+		// The multipart parser can stop at the final boundary. Consume any
+		// unread bytes before publishing a complete client request archive.
+		if _, err := io.Copy(io.Discard, c.Request.Body); err != nil {
+			archive = nil
+		}
+	}
 	if endpoint.transcription {
 		files := body.form.File["file"]
 		if len(files) != 1 || len(body.form.Value["file"]) != 0 {
@@ -69,10 +83,10 @@ func HandleOpenAIMedia(protocol outbound.OutboundType, c *gin.Context) {
 	if !ok {
 		return
 	}
-	forwardOpenAIMedia(c, endpoint, group, body, protocol)
+	forwardOpenAIMedia(c, endpoint, group, body, protocol, archive)
 }
 
-func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmodel.Group, body mediaBody, protocol outbound.OutboundType) {
+func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmodel.Group, body mediaBody, protocol outbound.OutboundType, archive *bodystore.Capture) {
 	ctx := c.Request.Context()
 	if relayNonStreamTimeout > 0 {
 		var cancel context.CancelFunc
@@ -91,6 +105,8 @@ func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmo
 	}
 	metrics := newRelayMetrics(apiKeyID, body.model, nil, true)
 	metrics.setMediaRequest(c.Request, "http")
+	metrics.archiveMediaHTTP(c, archive)
+	defer metrics.discardMediaArchives()
 	body.summarize(&metrics.mediaRequest)
 	metrics.RecordExecutionTrace(fmt.Sprintf("media_request: endpoint=%s content_length=%d", endpoint.path, c.Request.ContentLength))
 	var lastErr error

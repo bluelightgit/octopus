@@ -132,6 +132,7 @@ Relay 日志只保存客户端发送的原始请求体和最终返回给客户�
 {
   "relay_body_storage": {
     "enabled": true,
+    "capture_media": false,
     "directory": "data/relay-bodies",
     "inline_max_bytes": 1048576,
     "preview_max_bytes": 262144,
@@ -145,6 +146,8 @@ Relay 日志只保存客户端发送的原始请求体和最终返回给客户�
 如需关闭外置正文存储，可设置 `relay_body_storage.enabled` 为 `false`。此时旧的 `OCTOPUS_RELAY_MAX_LOGGED_CLIENT_REQUEST_BYTES` 和 `OCTOPUS_RELAY_MAX_LOGGED_CLIENT_RESPONSE_BYTES` 限制仍用于兼容模式，超过限制的正文只能保留前缀。
 
 正文下载接口为 `GET /api/v1/log/:id/body?kind=request` 或 `kind=response`，需要管理端鉴权。
+
+将 `relay_body_storage.capture_media` 设为 `true` 并重启，即可将新请求的媒体原文归档到同一个目录。日志详情仍显示摘要，下载按钮读取独立文件。HTTP 归档保留 JSON、multipart 边界和文件字节、客户端收到的 SSE 字节流。下载响应的 `X-Original-Content-Type` 可用于识别已有的原始正文类型，包括 multipart 的 `boundary`。Realtime 和 Responses 生图 WebSocket 的上下行正文各导出一个 JSON Lines 文件，每行的 `message_type` 和 `payload_base64` 记录一条应用消息。对 `payload_base64` 解码即可得到原始消息字节。
 
 **SQLite 后台维护：**
 
@@ -357,7 +360,7 @@ SQLite 模式默认启用低负载后台维护。它会先按日志保留周期�
 
 媒体限额按 UTC 日期和 Octopus Key 计数。一次 Realtime 握手占用一个请求额度，后续帧沿用已连接的模型和 Key。使用金额上限的 Key 需要设置正数的媒体日限额。当前媒体用量以次数限制，费用以 OpenAI 平台账单为准。
 
-媒体调用的日志详情提供可复制的请求和响应摘要。摘要包含模型、接口参数、已知的图片数量和流式事件、文件大小、可用用量等。提示词和转写内容按长度留存预览。图片和音频文件、Base64 数据以及图片响应中的下载链接跳过日志留存。
+媒体调用的日志详情提供可复制的请求和响应摘要。摘要包含模型、接口参数、已知的图片数量和流式事件、文件大小、可用用量等。提示词和转写内容按长度留存预览。启用媒体原文归档后，可以从同一条日志下载新请求的完整原文文件。
 
 ---
 

@@ -114,6 +114,10 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	if usesMedia {
 		metrics.setMediaRequest(c.Request, "http")
 		metrics.summarizeMediaLLMRequest(internalRequest)
+		archive := newMediaArchive()
+		_ = archive.Write(internalRequest.RawRequest)
+		metrics.archiveMediaHTTP(c, archive)
+		defer metrics.discardMediaArchives()
 	}
 	metrics.RecordExecutionTrace(fmt.Sprintf("request: raw_api=%s stream=%t raw_only=%t protocol_plan=%s", internalRequest.RawAPIFormat, internalRequest.Stream != nil && *internalRequest.Stream, internalRequest.RawOnly, protocolRoutePlanSummary(protocolPlan)))
 	if responsesStateful != nil {
@@ -352,7 +356,6 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 			metrics.SetClientResponseBody(ue.Body)
 		}
 		metrics.RecordExecutionTrace(fmt.Sprintf("request_failed: upstream_http_error status=%d content_type=%s", ue.StatusCode, strings.TrimSpace(ue.ContentType)))
-		metrics.Save(c.Request.Context(), false, lastErr, mergeAttempts(primaryIter, fallbackIter, activeIter))
 		ct := strings.TrimSpace(ue.ContentType)
 		if ct == "" {
 			ct = "application/json"
@@ -362,6 +365,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 			code = http.StatusBadGateway
 		}
 		c.Data(code, ct, ue.Body)
+		metrics.Save(c.Request.Context(), false, lastErr, mergeAttempts(primaryIter, fallbackIter, activeIter))
 		return
 	}
 

@@ -55,11 +55,13 @@ type RelayMetrics struct {
 	InternalRequest  *transformerModel.InternalLLMRequest
 	InternalResponse *transformerModel.InternalLLMResponse
 
-	requestBodyCapture  *body.Capture
-	responseBodyCapture *body.Capture
-	skipBodyCapture     atomic.Bool
-	mediaRequest        mediaLogRequest
-	mediaResponse       mediaLogResponse
+	requestBodyCapture   *body.Capture
+	responseBodyCapture  *body.Capture
+	skipBodyCapture      atomic.Bool
+	mediaRequest         mediaLogRequest
+	mediaResponse        mediaLogResponse
+	mediaRequestArchive  *body.Capture
+	mediaResponseArchive *body.Capture
 
 	// 统计指标
 	ActualModel string
@@ -403,20 +405,25 @@ func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, dur
 	relayLog.InputTokens = int(m.Stats.InputToken)
 	relayLog.OutputTokens = int(m.Stats.OutputToken)
 	relayLog.Cost = m.Stats.InputCost + m.Stats.OutputCost
-	if m.skipBodyCapture.Load() {
+	requestCapture, responseCapture := m.requestBodyCapture, m.responseBodyCapture
+	mediaSummary := m.skipBodyCapture.Load()
+	if mediaSummary {
 		m.requestBodyCapture.Discard()
 		m.responseBodyCapture.Discard()
-		m.requestBodyCapture = nil
-		m.responseBodyCapture = nil
+		requestCapture, responseCapture = m.mediaRequestArchive, m.mediaResponseArchive
 		m.saveMediaSummary(&relayLog, success, actualModel)
 	}
 
 	// 请求内容（优先 client 原始内容）。大 body 的完整内容由 capture
 	// 外置，SQLite 中只保留精确前缀和可下载引用。
-	requestArtifact := finishRelayBodyCapture(m.requestBodyCapture, "request")
+	requestArtifact := finishRelayBodyCapture(requestCapture, "request")
 	if requestArtifact.Size > 0 {
-		relayLog.RequestContent, relayLog.RequestBodyEncoding = body.EncodeInline(requestArtifact.Inline)
-		relayLog.RequestContentTruncated = requestArtifact.Truncated
+		if !mediaSummary {
+			relayLog.RequestContent, relayLog.RequestBodyEncoding = body.EncodeInline(requestArtifact.Inline)
+			relayLog.RequestContentTruncated = requestArtifact.Truncated
+		} else if requestArtifact.Ref != "" && m.mediaRequest.Transport == "websocket" {
+			relayLog.RequestBodyEncoding = model.RelayLogWebSocketEncoding
+		}
 		relayLog.RequestBodyRef = requestArtifact.Ref
 		relayLog.RequestBodySize = requestArtifact.Size
 		relayLog.RequestBodySHA256 = requestArtifact.SHA256
@@ -427,10 +434,14 @@ func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, dur
 
 	// 响应内容（优先 client 原始内容）。这里保存的是最终客户端可见的
 	// 原始响应，不保存协议转换过程中的中间副本。
-	responseArtifact := finishRelayBodyCapture(m.responseBodyCapture, "response")
+	responseArtifact := finishRelayBodyCapture(responseCapture, "response")
 	if responseArtifact.Size > 0 {
-		relayLog.ResponseContent, relayLog.ResponseBodyEncoding = body.EncodeInline(responseArtifact.Inline)
-		relayLog.ResponseContentTruncated = responseArtifact.Truncated
+		if !mediaSummary {
+			relayLog.ResponseContent, relayLog.ResponseBodyEncoding = body.EncodeInline(responseArtifact.Inline)
+			relayLog.ResponseContentTruncated = responseArtifact.Truncated
+		} else if responseArtifact.Ref != "" && m.mediaRequest.Transport == "websocket" {
+			relayLog.ResponseBodyEncoding = model.RelayLogWebSocketEncoding
+		}
 		relayLog.ResponseBodyRef = responseArtifact.Ref
 		relayLog.ResponseBodySize = responseArtifact.Size
 		relayLog.ResponseBodySHA256 = responseArtifact.SHA256

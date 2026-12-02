@@ -9,6 +9,23 @@ import (
 	"time"
 )
 
+func TestExternalOnlyCaptureDoesNotPublishAfterWriteFailure(t *testing.T) {
+	capture := NewCapture(Config{Enabled: true, ExternalOnly: true, Directory: t.TempDir(), Compression: CompressionNone})
+	if err := capture.Write([]byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	if err := capture.tempFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := capture.Write([]byte("missing")); err == nil {
+		t.Fatal("expected storage write to fail")
+	}
+	artifact, err := capture.Finish()
+	if err == nil || artifact.Ref != "" || len(artifact.Inline) != 0 || artifact.StorageError == "" {
+		t.Fatalf("incomplete archive published or copied inline: %+v %v", artifact, err)
+	}
+}
+
 func TestCaptureKeepsSmallBodyInline(t *testing.T) {
 	config := Config{
 		Enabled:         true,

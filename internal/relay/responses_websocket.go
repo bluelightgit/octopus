@@ -84,10 +84,13 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	usesImageTool := err == nil && responsesRequestUsesImageTool(firstPayload)
 	metrics := newRelayMetrics(apiKeyID, requestModel, internalRequest, usesImageTool)
 	metrics.setMediaRequest(c.Request, "websocket")
+	metrics.archiveMediaWebSocket()
+	defer metrics.discardMediaArchives()
 	if usesImageTool {
 		metrics.summarizeMediaLLMRequest(internalRequest)
 	}
 	if len(firstPayload) > 0 {
+		archiveMediaMessage(metrics.mediaRequestArchive, firstMessageType, firstPayload)
 		metrics.SetClientRequestBody(firstPayload)
 		metrics.mediaRequest.Frames++
 		metrics.mediaRequest.ContentBytes += int64(len(firstPayload))
@@ -168,6 +171,7 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	defer session.upstreamConn.Close()
 	metrics.ActualModel = session.upstreamModel
 	session.prepareClientFrame = func(messageType int, payload []byte) ([]byte, error) {
+		archiveMediaMessage(metrics.mediaRequestArchive, messageType, payload)
 		metrics.mediaRequest.Frames++
 		metrics.mediaRequest.ContentBytes += int64(len(payload))
 		if messageType != websocket.TextMessage || detectResponsesWebsocketEventType(payload) != "response.create" {
@@ -485,6 +489,7 @@ func proxyResponsesWebsocket(clientConn *websocket.Conn, session *responsesWebso
 		if metrics == nil {
 			return
 		}
+		archiveMediaMessage(metrics.mediaResponseArchive, messageType, payload)
 		if messageType == websocket.TextMessage {
 			eventType := detectResponsesWebsocketEventType(payload)
 			if strings.HasPrefix(eventType, "response.image_generation_call.") {
@@ -530,13 +535,10 @@ func proxyWebsocketFrames(ctx context.Context, clientConn, upstreamConn *websock
 
 	resultCh := make(chan websocketProxyResult, 2)
 	go func() {
-		resultCh <- websocketProxyResult{source: "client_to_upstream", err: relayWebsocketMessages(clientConn, upstreamConn, prepareClientFrame)}
+		resultCh <- websocketProxyResult{source: "client_to_upstream", err: relayWebsocketMessages(clientConn, upstreamConn, prepareClientFrame, nil)}
 	}()
 	go func() {
-		resultCh <- websocketProxyResult{source: "upstream_to_client", err: relayWebsocketMessages(upstreamConn, clientConn, func(messageType int, payload []byte) ([]byte, error) {
-			observeUpstreamFrame(messageType, payload)
-			return payload, nil
-		})}
+		resultCh <- websocketProxyResult{source: "upstream_to_client", err: relayWebsocketMessages(upstreamConn, clientConn, nil, observeUpstreamFrame)}
 	}()
 
 	var stopPing chan struct{}
@@ -589,7 +591,7 @@ func proxyWebsocketFrames(ctx context.Context, clientConn, upstreamConn *websock
 	return result
 }
 
-func relayWebsocketMessages(src, dst *websocket.Conn, beforeWrite func(messageType int, payload []byte) ([]byte, error)) error {
+func relayWebsocketMessages(src, dst *websocket.Conn, beforeWrite func(messageType int, payload []byte) ([]byte, error), afterWrite func(int, []byte)) error {
 	for {
 		messageType, payload, err := src.ReadMessage()
 		if err != nil {
@@ -609,6 +611,9 @@ func relayWebsocketMessages(src, dst *websocket.Conn, beforeWrite func(messageTy
 		}
 		if err := writeResponsesWebsocketMessage(dst, messageType, payload); err != nil {
 			return &responsesWebsocketRelayIOError{Op: "write", Err: err}
+		}
+		if afterWrite != nil {
+			afterWrite(messageType, payload)
 		}
 	}
 }

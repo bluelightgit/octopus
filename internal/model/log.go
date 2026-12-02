@@ -1,5 +1,8 @@
 package model
 
+// RelayLogWebSocketEncoding identifies a JSON Lines archive of WebSocket messages.
+const RelayLogWebSocketEncoding = "websocket-jsonl"
+
 // AttemptStatus 尝试状态
 type AttemptStatus string
 

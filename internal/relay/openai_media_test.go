@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluelightgit/octopus/internal/conf"
 	dbmodel "github.com/bluelightgit/octopus/internal/model"
 	"github.com/bluelightgit/octopus/internal/op"
 	"github.com/bluelightgit/octopus/internal/transformer/inbound"
@@ -118,6 +119,9 @@ func TestOpenAIMediaRelaysImagePreviewAndRetriesRejectedKey(t *testing.T) {
 	}
 	entry := lastRelayLog(t, ctx)
 	requestLog, responseLog := readMediaLog(t, entry)
+	if entry.RequestBodyRef != "" || entry.ResponseBodyRef != "" {
+		t.Fatal("original image data was archived while media capture was disabled")
+	}
 	if requestLog.Parameters["prompt"] != "private-prompt" || requestLog.Parameters["complexity"] != "low" || requestLog.Endpoint != "/v1/images/generations" {
 		t.Fatalf("unexpected image request summary: %+v", requestLog)
 	}
@@ -269,6 +273,9 @@ func TestResponsesStreamsImageToolPreviewWithoutCapturingBodies(t *testing.T) {
 	}
 	entry := lastRelayLog(t, ctx)
 	requestLog, responseLog := readMediaLog(t, entry)
+	if entry.RequestBodyRef != "" || entry.ResponseBodyRef != "" {
+		t.Fatal("Responses media was archived while capture was disabled")
+	}
 	if requestLog.Parameters["tool"] != "image_generation" || requestLog.Parameters["input"] != "private-prompt" || responseLog.PartialImages != 1 || strings.Contains(entry.ResponseContent, "private-preview") {
 		t.Fatalf("unexpected Responses media summary: %+v", entry)
 	}
@@ -276,8 +283,8 @@ func TestResponsesStreamsImageToolPreviewWithoutCapturingBodies(t *testing.T) {
 
 func readMediaLog(t *testing.T, entry dbmodel.RelayLog) (mediaLogRequest, mediaLogResponse) {
 	t.Helper()
-	if !entry.MediaBodySummary || entry.RequestBodyRef != "" || entry.ResponseBodyRef != "" {
-		t.Fatalf("expected summary with no original storage references: %+v", entry)
+	if !entry.MediaBodySummary {
+		t.Fatalf("expected a media summary: %+v", entry)
 	}
 	var request mediaLogRequest
 	var response mediaLogResponse
@@ -288,4 +295,58 @@ func readMediaLog(t *testing.T, entry dbmodel.RelayLog) (mediaLogRequest, mediaL
 		t.Fatalf("decode response summary: %v", err)
 	}
 	return request, response
+}
+
+func enableMediaArchiveForTest(t *testing.T) {
+	t.Helper()
+	previous := conf.AppConfig.RelayBodyStorage
+	conf.AppConfig.RelayBodyStorage = conf.RelayBodyStorage{Enabled: true, CaptureMedia: true, Directory: t.TempDir()}
+	t.Cleanup(func() { conf.AppConfig.RelayBodyStorage = previous })
+}
+
+func readMediaArchive(t *testing.T, id int64, kind string) []byte {
+	t.Helper()
+	reader, _, err := op.RelayLogBodyOpen(t.Context(), id, kind)
+	if err != nil {
+		t.Fatalf("open %s archive: %v", kind, err)
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read %s archive: %v", kind, err)
+	}
+	return data
+}
+
+func TestOpenAIMediaArchivesOriginalJSONAndSSE(t *testing.T) {
+	ctx := setupRelayTestEnv(t)
+	enableMediaArchiveForTest(t)
+	key := createRelayTestAPIKey(t, ctx)
+	responseBody := ": original SSE comment\r\nevent: image_generation.completed\r\ndata: {\"type\":\"image_generation.completed\",\"b64_json\":\"" +
+		strings.Repeat("a", 2<<20) + "\"}\r\n\r\n"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, responseBody)
+	}))
+	defer upstream.Close()
+	channel := createRelayTestChannel(t, ctx, "archive streams", outbound.OutboundTypeOpenAIChat, upstream.URL)
+	createOpenAIGrantGroup(t, ctx, channel, "images-alias", "real-image-model", outbound.OutboundTypeOpenAIImageGeneration)
+	response := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(response)
+	const request = "{\r\n  \"model\": \"images-alias\", \"prompt\": \"archived sunrise\", \"stream\": true\r\n}\r\n"
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(request))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("api_key_id", key.ID)
+	HandleOpenAIMedia(outbound.OutboundTypeOpenAIImageGeneration, c)
+	if response.Code != http.StatusOK || response.Body.String() != responseBody {
+		t.Fatalf("image SSE was altered: HTTP %d", response.Code)
+	}
+	entry := lastRelayLog(t, ctx)
+	requestSummary, responseSummary := readMediaLog(t, entry)
+	if requestSummary.Parameters["prompt"] != "archived sunrise" || responseSummary.ImageCount != 1 || len(entry.ResponseContent) > 2048 {
+		t.Fatalf("image summary was lost: %s", entry.ResponseContent)
+	}
+	if string(readMediaArchive(t, entry.ID, "request")) != request || string(readMediaArchive(t, entry.ID, "response")) != responseBody {
+		t.Fatal("downloaded originals differ from the client request or wire response")
+	}
 }

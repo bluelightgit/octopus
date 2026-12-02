@@ -69,6 +69,8 @@ func forwardOpenAIRealtime(c *gin.Context, group dbmodel.Group, requestModel str
 	defer endRelayActivity()
 	metrics := newRelayMetrics(apiKeyID, requestModel, nil, true)
 	metrics.setMediaRequest(c.Request, "websocket")
+	metrics.archiveMediaWebSocket()
+	defer metrics.discardMediaArchives()
 	if intent := mediaIdentifier(c.Query("intent")); intent != "" {
 		metrics.mediaRequest.Parameters = map[string]any{"intent": intent}
 	}
@@ -152,11 +154,13 @@ func relayOpenAIRealtime(c *gin.Context, upstream *websocket.Conn, candidate med
 	client.SetReadLimit(maxRealtimeFrameBytes)
 	upstream.SetReadLimit(maxRealtimeFrameBytes)
 	var usage mediaUsage
-	result := proxyWebsocketFrames(c.Request.Context(), client, upstream, candidate.channel.GetResponsesWebsocketMaxLifetime(), func(_ int, payload []byte) ([]byte, error) {
+	result := proxyWebsocketFrames(c.Request.Context(), client, upstream, candidate.channel.GetResponsesWebsocketMaxLifetime(), func(messageType int, payload []byte) ([]byte, error) {
+		archiveMediaMessage(metrics.mediaRequestArchive, messageType, payload)
 		metrics.mediaRequest.Frames++
 		metrics.mediaRequest.ContentBytes += int64(len(payload))
 		return payload, nil
 	}, func(messageType int, payload []byte) {
+		archiveMediaMessage(metrics.mediaResponseArchive, messageType, payload)
 		now := time.Now()
 		metrics.RecordUpstreamEvent(now)
 		metrics.RecordClientChunk(now, payload)

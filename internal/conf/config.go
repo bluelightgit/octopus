@@ -28,6 +28,7 @@ type Database struct {
 // keep a bounded preview in SQLite and store the complete bytes externally.
 type RelayBodyStorage struct {
 	Enabled         bool   `mapstructure:"enabled"`
+	CaptureMedia    bool   `mapstructure:"capture_media"`
 	Directory       string `mapstructure:"directory"`
 	InlineMaxBytes  int64  `mapstructure:"inline_max_bytes"`
 	PreviewMaxBytes int64  `mapstructure:"preview_max_bytes"`
@@ -170,6 +171,7 @@ func setDefaults() {
 	viper.SetDefault("database.path", "data/data.db")
 	viper.SetDefault("log.level", "info")
 	viper.SetDefault("relay_body_storage.enabled", true)
+	viper.SetDefault("relay_body_storage.capture_media", false)
 	viper.SetDefault("relay_body_storage.directory", DefaultRelayBodyStorageDirectory)
 	viper.SetDefault("relay_body_storage.inline_max_bytes", DefaultRelayBodyStorageInlineMaxBytes)
 	viper.SetDefault("relay_body_storage.preview_max_bytes", DefaultRelayBodyStoragePreviewMaxBytes)

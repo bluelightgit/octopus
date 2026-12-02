@@ -132,6 +132,7 @@ Relay logs retain the original request body sent by the client and the final res
 {
   "relay_body_storage": {
     "enabled": true,
+    "capture_media": false,
     "directory": "data/relay-bodies",
     "inline_max_bytes": 1048576,
     "preview_max_bytes": 262144,
@@ -145,6 +146,8 @@ Relay logs retain the original request body sent by the client and the final res
 Set `relay_body_storage.enabled` to `false` to disable external body files. In that compatibility mode, the legacy `OCTOPUS_RELAY_MAX_LOGGED_CLIENT_REQUEST_BYTES` and `OCTOPUS_RELAY_MAX_LOGGED_CLIENT_RESPONSE_BYTES` limits are used and oversized bodies retain only their prefixes.
 
 The body download endpoint is `GET /api/v1/log/:id/body?kind=request` or `kind=response` and requires admin authentication.
+
+Set `relay_body_storage.capture_media` to `true` and restart the server to archive the original media bodies from new calls in the same directory. Log details continue to display the summary and the download action streams the separate file. HTTP archives preserve JSON spacing, multipart boundaries and file bytes, and the SSE bytes written to the client. Downloads supply `X-Original-Content-Type` when available, including the multipart boundary. Realtime and Responses image-generation WebSockets export separate request and response JSON Lines files. Each line records one application message with `message_type` and `payload_base64`. Decode the Base64 field to recover the original message bytes.
 
 **SQLite Background Maintenance:**
 
@@ -231,6 +234,7 @@ All configuration options can be overridden via environment variables using the 
 | `OCTOPUS_SQLITE_MAINTENANCE_MAX_PAGES_PER_RUN` | Maximum pages reclaimed per pass (default: 4096) |
 | `OCTOPUS_SQLITE_MAINTENANCE_MAX_DURATION_SECONDS` | Maximum duration of one maintenance pass (default: 5 seconds) |
 | `OCTOPUS_RELAY_BODY_STORAGE_ENABLED` | Enable external original-body storage (default: `true`) |
+| `OCTOPUS_RELAY_BODY_STORAGE_CAPTURE_MEDIA` | Archive original media bodies alongside the summaries (default: `false`) |
 | `OCTOPUS_RELAY_BODY_STORAGE_DIRECTORY` | External body directory (default: `data/relay-bodies`) |
 | `OCTOPUS_RELAY_BODY_STORAGE_INLINE_MAX_BYTES` | Maximum body size stored inline in SQLite (default: 1048576) |
 | `OCTOPUS_RELAY_BODY_STORAGE_PREVIEW_MAX_BYTES` | Prefix retained in SQLite for oversized bodies (default: 262144) |
@@ -356,7 +360,7 @@ Groups aggregate multiple channels into a unified external model name.
 
 Media limits are counted per Octopus key and UTC day. A Realtime handshake uses one request from that limit, and all subsequent frames use the same model and key. Keys with a Max Cost require a positive daily media limit. Refer to OpenAI project billing for media costs.
 
-Media logs show copyable request and response summaries with the model, endpoint parameters, available image counts and streaming events, file sizes, and usage. Prompt and transcript previews have a length limit. Logs omit image and audio files, base64 data, and download URLs from image responses.
+Media logs show copyable request and response summaries with the model, endpoint parameters, available image counts and streaming events, file sizes, and usage. Prompt and transcript previews have a length limit. Enable media body archiving to download the original files for new requests from the same log entry.
 
 ---
 

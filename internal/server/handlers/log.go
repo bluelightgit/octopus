@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/bluelightgit/octopus/internal/model"
 	"github.com/bluelightgit/octopus/internal/op"
 	"github.com/bluelightgit/octopus/internal/server/middleware"
 	"github.com/bluelightgit/octopus/internal/server/resp"
@@ -131,27 +133,44 @@ func downloadLogBody(c *gin.Context) {
 	var sha256 string
 	var encoding string
 	var ref string
+	var content string
 	if kind == "request" {
 		size = relayLog.RequestBodySize
 		sha256 = relayLog.RequestBodySHA256
 		encoding = relayLog.RequestBodyEncoding
 		ref = relayLog.RequestBodyRef
+		content = relayLog.RequestContent
 	} else {
 		size = relayLog.ResponseBodySize
 		sha256 = relayLog.ResponseBodySHA256
 		encoding = relayLog.ResponseBodyEncoding
 		ref = relayLog.ResponseBodyRef
+		content = relayLog.ResponseContent
 	}
 	if size <= 0 {
 		size = -1
 	}
 
 	contentType := "application/octet-stream"
+	extension := "body"
 	if ref == "" && encoding == "utf8" {
 		contentType = "text/plain; charset=utf-8"
 	}
+	if ref != "" && encoding == model.RelayLogWebSocketEncoding {
+		contentType = "application/x-ndjson"
+		extension = "jsonl"
+	} else if relayLog.MediaBodySummary {
+		var summary struct {
+			ContentType string `json:"content_type"`
+		}
+		if json.Unmarshal([]byte(content), &summary) == nil {
+			if mediaType, params, err := mime.ParseMediaType(summary.ContentType); err == nil {
+				c.Header("X-Original-Content-Type", mime.FormatMediaType(mediaType, params))
+			}
+		}
+	}
 	c.Header("Cache-Control", "no-store")
-	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=\"octopus-log-%d-%s.body\"", id, kind))
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=\"octopus-log-%d-%s.%s\"", id, kind, extension))
 	if sha256 != "" {
 		c.Header("X-Content-SHA256", sha256)
 	}

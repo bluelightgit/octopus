@@ -1,6 +1,10 @@
 package relay
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,6 +23,7 @@ import (
 
 func TestOpenAIRealtimeAuthenticatesRoutesAndProxiesAudio(t *testing.T) {
 	ctx := setupRelayTestEnv(t)
+	enableMediaArchiveForTest(t)
 	limit := 1
 	key := dbmodel.APIKey{
 		Name: "realtime test", APIKey: "sk-" + conf.APP_NAME + "-realtime-test", Enabled: true,
@@ -149,10 +154,16 @@ func TestOpenAIRealtimeAuthenticatesRoutesAndProxiesAudio(t *testing.T) {
 	if entry.ActualModelName != "voice-upstream" || requestLog.Transport != "websocket" || requestLog.Frames != 2 || !responseLog.AudioOutput || responseLog.CompletedTurns != 2 || strings.Contains(entry.RequestContent, "private-input") || strings.Contains(entry.ResponseContent, "private-output") || entry.InputTokens != 6 || entry.OutputTokens != 14 || entry.Cost != 0 {
 		t.Fatalf("unexpected Realtime usage or body captures: %+v", entry)
 	}
+	requests := readArchivedMessages(t, entry, "request")
+	responses := readArchivedMessages(t, entry, "response")
+	if len(requests) != 2 || string(requests[0]) != `{"type":"input_audio_buffer.append","audio":"private-input"}` || len(responses) != 5 || string(responses[1]) != `{"type":"response.output_audio.delta","delta":"private-output"}` {
+		t.Fatal("Realtime archive lost message boundaries or original payload bytes")
+	}
 }
 
 func TestResponsesWebsocketChecksMediaQuotaOnLaterFrames(t *testing.T) {
 	ctx := setupRelayTestEnv(t)
+	enableMediaArchiveForTest(t)
 	key := createRelayTestAPIKey(t, ctx)
 	var frames atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -234,5 +245,32 @@ func TestResponsesWebsocketChecksMediaQuotaOnLaterFrames(t *testing.T) {
 	requestLog, responseLog := readMediaLog(t, entry)
 	if frames.Load() != 2 || requestLog.Parameters["tool"] != "image_generation" || responseLog.PartialImages != 1 || strings.Contains(entry.ResponseContent, "private") || len(entry.Attempts) != 1 || entry.Attempts[0].Status != dbmodel.AttemptSuccess {
 		t.Fatalf("unexpected quota or media body handling: forwarded=%d log=%+v", frames.Load(), entry)
+	}
+	requests := readArchivedMessages(t, entry, "request")
+	if len(requests) != 3 || string(requests[0]) != text || string(requests[1]) != image {
+		t.Fatal("late media detection lost earlier Responses WebSocket messages")
+	}
+}
+
+func readArchivedMessages(t *testing.T, entry dbmodel.RelayLog, kind string) [][]byte {
+	t.Helper()
+	if entry.RequestBodyEncoding != dbmodel.RelayLogWebSocketEncoding || entry.ResponseBodyEncoding != dbmodel.RelayLogWebSocketEncoding {
+		t.Fatal("WebSocket originals were not recorded as JSON Lines")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(readMediaArchive(t, entry.ID, kind)))
+	var messages [][]byte
+	for {
+		var frame struct {
+			MessageType int    `json:"message_type"`
+			Payload     []byte `json:"payload_base64"`
+		}
+		err := decoder.Decode(&frame)
+		if errors.Is(err, io.EOF) {
+			return messages
+		}
+		if err != nil || frame.MessageType != websocket.TextMessage {
+			t.Fatalf("invalid archived WebSocket frame: type=%d error=%v", frame.MessageType, err)
+		}
+		messages = append(messages, frame.Payload)
 	}
 }
