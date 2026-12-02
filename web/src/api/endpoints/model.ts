@@ -27,6 +27,8 @@ export interface LLMChannel {
     enabled: boolean;
     channel_id: number;
     channel_name: string;
+    channel_grant_id?: number;
+    grant_label?: string;
 }
 
 /**

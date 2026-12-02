@@ -29,6 +29,9 @@ func DBExportAll(ctx context.Context, includeLogs, includeStats bool) (*model.DB
 	if err := conn.Find(&d.ChannelKeys).Error; err != nil {
 		return nil, fmt.Errorf("export channel_keys: %w", err)
 	}
+	if err := conn.Find(&d.ChannelGrants).Error; err != nil {
+		return nil, fmt.Errorf("export channel_grants: %w", err)
+	}
 	if err := conn.Find(&d.Groups).Error; err != nil {
 		return nil, fmt.Errorf("export groups: %w", err)
 	}
@@ -76,6 +79,8 @@ func DBExportAll(ctx context.Context, includeLogs, includeStats bool) (*model.DB
 }
 
 func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImportResult, error) {
+	channelGrantConfigMu.Lock()
+	defer channelGrantConfigMu.Unlock()
 	if dump == nil {
 		return nil, fmt.Errorf("empty dump")
 	}
@@ -99,12 +104,39 @@ func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImpo
 		} else {
 			res.RowsAffected["channel_keys"] = n
 		}
+		for _, grant := range dump.ChannelGrants {
+			if grant.ID <= 0 {
+				return fmt.Errorf("import channel grant requires an id")
+			}
+			if err := validateChannelGrant(tx, grant); err != nil {
+				return fmt.Errorf("import channel grant %d: %w", grant.ID, err)
+			}
+		}
+		if n, err := createDoNothing(tx, dump.ChannelGrants); err != nil {
+			return fmt.Errorf("import channel_grants: %w", err)
+		} else if len(dump.ChannelGrants) > 0 {
+			res.RowsAffected["channel_grants"] = n
+		}
+		for _, grant := range dump.ChannelGrants {
+			var stored model.ChannelGrant
+			if err := tx.First(&stored, grant.ID).Error; err != nil || stored != grant {
+				return fmt.Errorf("channel grant %d conflicts with the destination database", grant.ID)
+			}
+		}
 		if n, err := createDoNothing(tx, dump.Groups); err != nil {
 			return fmt.Errorf("import groups: %w", err)
 		} else {
 			res.RowsAffected["groups"] = n
 		}
-		if n, err := createDoNothing(tx, dump.GroupItems); err != nil {
+		groupItems := append([]model.GroupItem(nil), dump.GroupItems...)
+		for i := range groupItems {
+			if groupItems[i].ChannelGrantID != 0 {
+				if err := bindChannelGrant(tx, &groupItems[i]); err != nil {
+					return fmt.Errorf("import group member %d: %w", groupItems[i].ID, err)
+				}
+			}
+		}
+		if n, err := createDoNothing(tx, groupItems); err != nil {
 			return fmt.Errorf("import group_items: %w", err)
 		} else {
 			res.RowsAffected["group_items"] = n

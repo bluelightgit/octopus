@@ -546,6 +546,21 @@
         }
     },
     "channel": {
+        "grants": {
+            "title": "模型授权",
+            "loading": "正在加载模型授权…",
+            "loadFailed": "无法加载模型授权。",
+            "unavailable": "不可用",
+            "model": "上游模型 ID",
+            "key": "渠道密钥",
+            "protocol": "上游协议",
+            "chooseKey": "选择密钥",
+            "saveKey": "保存渠道密钥后即可添加模型授权。",
+            "add": "添加授权",
+            "remove": "删除授权",
+            "removeHint": "同时从模型分组中移除此授权。",
+            "cancel": "取消"
+        },
         "card": {
             "requestCount": "请求次数",
             "totalCost": "总成本",

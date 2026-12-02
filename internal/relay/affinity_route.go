@@ -8,10 +8,15 @@ import (
 )
 
 type affinityRoute struct {
-	ChannelID    int
-	ChannelKeyID int
-	BaseURL      string
-	Timestamp    time.Time
+	ChannelID      int
+	ChannelKeyID   int
+	ChannelGrantID int
+	BaseURL        string
+	Timestamp      time.Time
+}
+
+func (route *affinityRoute) matchesItem(item dbmodel.GroupItem) bool {
+	return route.ChannelID == item.ChannelID && route.ChannelGrantID == item.ChannelGrantID
 }
 
 func normalizeAffinityBaseURL(baseURL string) string {

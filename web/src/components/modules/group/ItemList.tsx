@@ -117,7 +117,7 @@ function MemberItem({
                         </TooltipTrigger>
                         <TooltipContent key={member.name}>{member.name}</TooltipContent>
                     </Tooltip>
-                    <span className="text-[10px] text-muted-foreground truncate leading-tight">{member.channel_name}</span>
+                    <span className="text-[10px] text-muted-foreground truncate leading-tight">{member.channel_name}{member.grant_label && ` · ${member.grant_label}`}</span>
                 </div>
 
                 {showWeight && (

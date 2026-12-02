@@ -78,6 +78,7 @@ func InitDB(dbType, dsn string, debug bool) error {
 		&model.User{},
 		&model.Channel{},
 		&model.ChannelKey{},
+		&model.ChannelGrant{},
 		&model.Group{},
 		&model.GroupItem{},
 		&model.LLMInfo{},

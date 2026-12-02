@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	dbmodel "github.com/bluelightgit/octopus/internal/model"
-	"github.com/bluelightgit/octopus/internal/op"
 	"github.com/bluelightgit/octopus/internal/transformer/model"
 	"github.com/bluelightgit/octopus/internal/transformer/outbound"
 )
@@ -45,7 +44,7 @@ func buildProtocolRoutePlan(group dbmodel.Group, request *model.InternalLLMReque
 	sameProtocolItems := make([]dbmodel.GroupItem, 0, len(group.Items))
 	crossProtocolItems := make([]dbmodel.GroupItem, 0, len(group.Items))
 	for _, item := range group.Items {
-		channel, err := op.ChannelGet(item.ChannelID, nil)
+		channel, _, err := groupItemChannel(nil, item)
 		if err != nil || channel == nil {
 			crossProtocolItems = append(crossProtocolItems, item)
 			continue
@@ -119,7 +118,7 @@ func resolveGroupProtocolFamily(group dbmodel.Group) dbmodel.GroupProtocolFamily
 	}
 	families := map[dbmodel.GroupProtocolFamily]struct{}{}
 	for _, item := range group.Items {
-		channel, err := op.ChannelGet(item.ChannelID, nil)
+		channel, _, err := groupItemChannel(nil, item)
 		if err != nil || channel == nil {
 			continue
 		}

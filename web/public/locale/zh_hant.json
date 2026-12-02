@@ -546,6 +546,21 @@
         }
     },
     "channel": {
+        "grants": {
+            "title": "模型授權",
+            "loading": "正在載入模型授權…",
+            "loadFailed": "無法載入模型授權。",
+            "unavailable": "無法使用",
+            "model": "上游模型 ID",
+            "key": "供應源金鑰",
+            "protocol": "上游協定",
+            "chooseKey": "選擇金鑰",
+            "saveKey": "儲存供應源金鑰後即可新增模型授權。",
+            "add": "新增授權",
+            "remove": "刪除授權",
+            "removeHint": "同時將此授權從模型群組移除。",
+            "cancel": "取消"
+        },
         "card": {
             "requestCount": "請求次數",
             "totalCost": "總成本",

@@ -1,5 +1,7 @@
-import type { LLMChannel } from '@/api/endpoints/model';
+import { useMemo } from 'react';
+import { useModelChannelList, type LLMChannel } from '@/api/endpoints/model';
 import { GroupMode } from '@/api/endpoints/group';
+import { channelGrantLabel, useChannelGrants } from '@/api/endpoints/channel-grant';
 
 export const MODE_LABELS: Record<GroupMode, string> = {
     [GroupMode.RoundRobin]: 'roundRobin',
@@ -12,12 +14,12 @@ export function normalizeKey(value: string) {
     return value.trim().toLowerCase();
 }
 
-export function modelChannelKey(channelId: number, modelName: string) {
-    return `${channelId}-${modelName}`;
+export function modelChannelKey(channelId: number, modelName: string, grantId?: number) {
+    return grantId ? `grant-${grantId}` : `${channelId}-${modelName}`;
 }
 
-export function memberKey(member: Pick<LLMChannel, 'channel_id' | 'name'>) {
-    return modelChannelKey(member.channel_id, member.name);
+export function memberKey(member: Pick<LLMChannel, 'channel_id' | 'name' | 'channel_grant_id'>) {
+    return modelChannelKey(member.channel_id, member.name, member.channel_grant_id);
 }
 
 export function matchesGroupName(modelName: string, groupKey: string) {
@@ -25,12 +27,20 @@ export function matchesGroupName(modelName: string, groupKey: string) {
     return modelName.toLowerCase().includes(groupKey);
 }
 
-export function buildChannelNameByModelKey(modelChannels: LLMChannel[]) {
-    const map = new Map<string, string>();
-    modelChannels.forEach((mc) => {
-        map.set(modelChannelKey(mc.channel_id, mc.name), mc.channel_name);
-    });
-    return map;
+export function useGroupModelChannels(): LLMChannel[] {
+    const { data: models } = useModelChannelList();
+    const { data: grants } = useChannelGrants();
+    return useMemo(() => [
+        ...(models ?? []),
+        ...(grants ?? []).map((grant) => ({
+            name: grant.model_name,
+            enabled: grant.available,
+            channel_id: grant.channel_id,
+            channel_name: grant.channel_name,
+            channel_grant_id: grant.id,
+            grant_label: channelGrantLabel(grant),
+        })),
+    ], [models, grants]);
 }
 
 

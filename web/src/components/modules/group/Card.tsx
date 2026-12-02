@@ -4,7 +4,6 @@ import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { Trash2, X, Pencil } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { type Group, useDeleteGroup, useUpdateGroup } from '@/api/endpoints/group';
-import { useModelChannelList } from '@/api/endpoints/model';
 import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { toast } from '@/components/common/Toast';
@@ -13,7 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/animate-ui
 import type { SelectedMember } from './ItemList';
 import { MemberList } from './ItemList';
 import { GroupEditor, type GroupEditorValues } from './Editor';
-import { buildChannelNameByModelKey, modelChannelKey, MODE_LABELS } from './utils';
+import { memberKey, modelChannelKey, MODE_LABELS, useGroupModelChannels } from './utils';
 import { GroupMode, GroupProtocolFamily, GroupProtocolRoutingMode, GroupRouteAffinityMode, type GroupUpdateRequest } from '@/api/endpoints/group';
 import {
     MorphingDialog,
@@ -76,7 +75,7 @@ export function GroupCard({ group }: { group: Group }) {
     const t = useTranslations('group');
     const updateGroup = useUpdateGroup();
     const deleteGroup = useDeleteGroup();
-    const { data: modelChannels = [] } = useModelChannelList();
+    const modelChannels = useGroupModelChannels();
 
     const [confirmDelete, setConfirmDelete] = useState(false);
     const [members, setMembers] = useState<SelectedMember[]>([]);
@@ -84,28 +83,27 @@ export function GroupCard({ group }: { group: Group }) {
     const weightTimerRef = useRef<NodeJS.Timeout | null>(null);
     const membersRef = useRef<SelectedMember[]>([]);
 
-    const channelNameByKey = useMemo(() => buildChannelNameByModelKey(modelChannels), [modelChannels]);
-    const enabledByKey = useMemo(() => {
-        const map = new Map<string, boolean>();
-        modelChannels.forEach((mc) => {
-            map.set(modelChannelKey(mc.channel_id, mc.name), mc.enabled);
-        });
-        return map;
-    }, [modelChannels]);
+    const channelsByMember = useMemo(() => new Map(modelChannels.map((channel) => [memberKey(channel), channel])), [modelChannels]);
 
     const displayMembers = useMemo((): SelectedMember[] =>
         [...(group.items || [])]
             .sort((a, b) => a.priority - b.priority)
-            .map((item) => ({
-                id: modelChannelKey(item.channel_id, item.model_name),
-                name: item.model_name,
-                enabled: enabledByKey.get(modelChannelKey(item.channel_id, item.model_name)) ?? true,
-                channel_id: item.channel_id,
-                channel_name: channelNameByKey.get(modelChannelKey(item.channel_id, item.model_name)) ?? `Channel ${item.channel_id}`,
-                item_id: item.id,
-                weight: item.weight,
-            })),
-        [group.items, channelNameByKey, enabledByKey]
+            .map((item) => {
+                const id = modelChannelKey(item.channel_id, item.model_name, item.channel_grant_id);
+                const channel = channelsByMember.get(id);
+                return {
+                    id,
+                    name: item.model_name,
+                    enabled: channel?.enabled ?? !item.channel_grant_id,
+                    channel_id: item.channel_id,
+                    channel_name: channel?.channel_name ?? `Channel ${item.channel_id}`,
+                    channel_grant_id: item.channel_grant_id,
+                    grant_label: channel?.grant_label,
+                    item_id: item.id,
+                    weight: item.weight,
+                };
+            }),
+        [group.items, channelsByMember]
     );
 
     useEffect(() => {
@@ -202,6 +200,7 @@ export function GroupCard({ group }: { group: Group }) {
             .map(({ m, priority }) => ({
                 channel_id: m.channel_id,
                 model_name: m.name,
+                channel_grant_id: m.channel_grant_id,
                 priority,
                 weight: m.weight ?? 1,
             }));

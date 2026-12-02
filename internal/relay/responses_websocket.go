@@ -31,6 +31,7 @@ const (
 
 type responsesWebsocketSession struct {
 	groupID           int
+	channelGrantID    int
 	channel           *dbmodel.Channel
 	usedKey           dbmodel.ChannelKey
 	selectedBaseURL   string
@@ -145,7 +146,7 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	forwardPayload := rewriteResponsesWebsocketCreatePayload(firstPayload, session.upstreamModel)
 	if err := session.upstreamConn.WriteMessage(firstMessageType, forwardPayload); err != nil {
 		session.span.End(dbmodel.AttemptFailed, http.StatusSwitchingProtocols, err.Error())
-		balancer.RecordFailure(session.channel.ID, session.usedKey.ID, requestModel)
+		balancer.RecordFailure(session.channel.ID, session.usedKey.ID, session.iter.CircuitModel())
 		op.StatsChannelUpdate(session.channel.ID, dbmodel.StatsMetrics{RequestFailed: 1})
 		session.usedKey.StatusCode = http.StatusSwitchingProtocols
 		session.usedKey.LastUseTimeStamp = time.Now().Unix()
@@ -160,7 +161,7 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	err = proxyResponsesWebsocket(clientConn, session, metrics)
 	if err != nil {
 		session.span.End(dbmodel.AttemptFailed, http.StatusSwitchingProtocols, err.Error())
-		balancer.RecordFailure(session.channel.ID, session.usedKey.ID, requestModel)
+		balancer.RecordFailure(session.channel.ID, session.usedKey.ID, session.iter.CircuitModel())
 		op.StatsChannelUpdate(session.channel.ID, dbmodel.StatsMetrics{RequestFailed: 1})
 		session.usedKey.StatusCode = http.StatusSwitchingProtocols
 		session.usedKey.LastUseTimeStamp = time.Now().Unix()
@@ -171,7 +172,7 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	}
 
 	session.span.End(dbmodel.AttemptSuccess, http.StatusSwitchingProtocols, "")
-	balancer.RecordSuccess(session.channel.ID, session.usedKey.ID, requestModel)
+	balancer.RecordSuccess(session.channel.ID, session.usedKey.ID, session.iter.CircuitModel())
 	op.StatsChannelUpdate(session.channel.ID, dbmodel.StatsMetrics{RequestSuccess: 1})
 	session.usedKey.StatusCode = http.StatusSwitchingProtocols
 	session.usedKey.LastUseTimeStamp = time.Now().Unix()
@@ -180,9 +181,10 @@ func HandleResponsesWebsocket(c *gin.Context) {
 		lookupKeys := session.responsesStateful.AllLookupKeys()
 		if len(lookupKeys) > 0 {
 			rememberResponsesAffinityRoute(apiKeyID, lookupKeys, affinityRoute{
-				ChannelID:    session.channel.ID,
-				ChannelKeyID: session.usedKey.ID,
-				BaseURL:      session.selectedBaseURL,
+				ChannelID:      session.channel.ID,
+				ChannelKeyID:   session.usedKey.ID,
+				ChannelGrantID: session.channelGrantID,
+				BaseURL:        session.selectedBaseURL,
 			})
 			metrics.RecordExecutionTrace(fmt.Sprintf("ws_stateful_bound: lookup_keys=%d channel=%d key_id=%d base_url=%s", len(lookupKeys), session.channel.ID, session.usedKey.ID, normalizeAffinityBaseURL(session.selectedBaseURL)))
 		}
@@ -282,14 +284,14 @@ func establishResponsesWebsocketSessionWithDialer(ctx context.Context, c *gin.Co
 
 	for iter.Next() {
 		item := iter.Item()
-		if responsesStateful != nil && responsesStateful.HasPinnedRoute() && item.ChannelID == responsesStateful.PinnedRoute.ChannelID {
+		if responsesStateful != nil && responsesStateful.HasPinnedRoute() && responsesStateful.PinnedRoute.matchesItem(item) {
 			matchedPinnedRoute = true
 		}
-		if responsesStateful != nil && responsesStateful.HasPinnedRoute() && item.ChannelID != responsesStateful.PinnedRoute.ChannelID {
+		if responsesStateful != nil && responsesStateful.HasPinnedRoute() && !responsesStateful.PinnedRoute.matchesItem(item) {
 			iter.Skip(item.ChannelID, 0, fmt.Sprintf("channel_%d", item.ChannelID), fmt.Sprintf("responses stateful route pinned to channel %d", responsesStateful.PinnedRoute.ChannelID))
 			continue
 		}
-		channel, err := op.ChannelGet(item.ChannelID, c.Request.Context())
+		channel, grantKeyID, err := groupItemChannel(ctx, item)
 		if err != nil {
 			iter.Skip(item.ChannelID, 0, fmt.Sprintf("channel_%d", item.ChannelID), fmt.Sprintf("channel not found: %v", err))
 			lastErr = err
@@ -339,10 +341,10 @@ func establishResponsesWebsocketSessionWithDialer(ctx context.Context, c *gin.Co
 			usedKey = pinnedKey
 		}
 		if usedKey.ChannelKey == "" {
-			usedKey = channel.GetChannelKey()
+			usedKey, _ = findPinnedChannelKey(channel, grantKeyID)
 		}
 		if usedKey.ChannelKey == "" {
-			iter.Skip(channel.ID, 0, channel.Name, "no available key")
+			iter.Skip(channel.ID, grantKeyID, channel.Name, "no available key")
 			continue
 		}
 		if iter.SkipCircuitBreak(channel.ID, usedKey.ID, channel.Name) {
@@ -386,7 +388,7 @@ func establishResponsesWebsocketSessionWithDialer(ctx context.Context, c *gin.Co
 				}
 			}
 			span.End(dbmodel.AttemptFailed, statusCode, message)
-			balancer.RecordFailure(channel.ID, usedKey.ID, requestModel)
+			balancer.RecordFailure(channel.ID, usedKey.ID, iter.CircuitModel())
 			op.StatsChannelUpdate(channel.ID, dbmodel.StatsMetrics{RequestFailed: 1})
 			usedKey.StatusCode = statusCode
 			usedKey.LastUseTimeStamp = time.Now().Unix()
@@ -397,6 +399,7 @@ func establishResponsesWebsocketSessionWithDialer(ctx context.Context, c *gin.Co
 
 		return &responsesWebsocketSession{
 			groupID:           group.ID,
+			channelGrantID:    item.ChannelGrantID,
 			channel:           channel,
 			usedKey:           usedKey,
 			selectedBaseURL:   selectedBaseURL,

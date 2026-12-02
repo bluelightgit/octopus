@@ -10,6 +10,7 @@ export interface GroupItem {
     group_id?: number;
     channel_id: number;
     model_name: string;
+    channel_grant_id?: number;
     priority: number;
     weight: number;
 }
@@ -71,6 +72,7 @@ export interface Group {
 export interface GroupItemAddRequest {
     channel_id: number;
     model_name: string;
+    channel_grant_id?: number;
     priority: number;
     weight: number;
 }

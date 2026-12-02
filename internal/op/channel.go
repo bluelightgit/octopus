@@ -119,6 +119,8 @@ func ChannelKeySaveDB(ctx context.Context) error {
 }
 
 func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model.Channel, error) {
+	channelGrantConfigMu.Lock()
+	defer channelGrantConfigMu.Unlock()
 	oldChannel, ok := channelCache.Get(req.ID)
 	if !ok {
 		return nil, fmt.Errorf("channel not found")
@@ -224,8 +226,19 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 		}
 	}
 
+	var removedGrantIDs, affectedGrantGroupIDs []int
 	// 删除 keys
 	if len(req.KeysToDelete) > 0 {
+		if err := tx.Model(&model.ChannelGrant{}).Where("channel_id = ? AND channel_key_id IN ?", req.ID, req.KeysToDelete).Pluck("id", &removedGrantIDs).Error; err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+		var err error
+		affectedGrantGroupIDs, err = deleteChannelGrantRows(tx, removedGrantIDs)
+		if err != nil {
+			tx.Rollback()
+			return nil, err
+		}
 		if err := tx.Where("id IN ? AND channel_id = ?", req.KeysToDelete, req.ID).Delete(&model.ChannelKey{}).Error; err != nil {
 			tx.Rollback()
 			return nil, fmt.Errorf("failed to delete channel keys: %w", err)
@@ -277,6 +290,10 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 	if err := tx.Commit().Error; err != nil {
 		return nil, fmt.Errorf("failed to commit transaction: %w", err)
 	}
+	channelGrantCache.Del(removedGrantIDs...)
+	if err := groupRefreshCacheByIDs(affectedGrantGroupIDs, ctx); err != nil {
+		return nil, err
+	}
 	if err := GroupItemBatchDelByChannelAndModels(removedModels, ctx); err != nil {
 		return nil, fmt.Errorf("failed to remove stale group items: %w", err)
 	}
@@ -304,6 +321,8 @@ func ChannelEnabled(id int, enabled bool, ctx context.Context) error {
 }
 
 func ChannelDel(id int, ctx context.Context) error {
+	channelGrantConfigMu.Lock()
+	defer channelGrantConfigMu.Unlock()
 	ch, ok := channelCache.Get(id)
 	if !ok {
 		return fmt.Errorf("channel not found")
@@ -331,6 +350,10 @@ func ChannelDel(id int, ctx context.Context) error {
 		tx.Rollback()
 		return fmt.Errorf("failed to delete group items: %w", err)
 	}
+	if err := tx.Where("channel_id = ?", id).Delete(&model.ChannelGrant{}).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
 
 	// 删除渠道 keys
 	if err := tx.Where("channel_id = ?", id).Delete(&model.ChannelKey{}).Error; err != nil {
@@ -356,6 +379,11 @@ func ChannelDel(id int, ctx context.Context) error {
 
 	// 删除缓存
 	channelCache.Del(id)
+	for _, grant := range channelGrantCache.GetAll() {
+		if grant.ChannelID == id {
+			channelGrantCache.Del(grant.ID)
+		}
+	}
 	channelKeyCacheNeedUpdateLock.Lock()
 	for _, k := range ch.Keys {
 		if k.ID != 0 {

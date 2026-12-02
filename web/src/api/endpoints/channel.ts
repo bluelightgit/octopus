@@ -226,8 +226,8 @@ export function useCreateChannel() {
         mutationFn: async (data: CreateChannelRequest) => {
             return apiClient.post<ChannelServer>('/api/v1/channel/create', data);
         },
-        onSuccess: (data) => {
-            logger.log('渠道创建成功:', data);
+        onSuccess: () => {
+            logger.log('渠道创建成功');
             queryClient.invalidateQueries({ queryKey: ['channels', 'list'] });
             queryClient.invalidateQueries({ queryKey: ['models', 'list'] });
             queryClient.invalidateQueries({ queryKey: ['models', 'channel'] });
@@ -263,9 +263,10 @@ export function useUpdateChannel() {
         mutationFn: async (data: UpdateChannelRequest) => {
             return apiClient.post<ChannelServer>('/api/v1/channel/update', data);
         },
-        onSuccess: (data) => {
-            logger.log('渠道更新成功:', data);
+        onSuccess: () => {
+            logger.log('渠道更新成功');
             queryClient.invalidateQueries({ queryKey: ['channels', 'list'] });
+            queryClient.invalidateQueries({ queryKey: ['channels', 'grants'] });
             queryClient.invalidateQueries({ queryKey: ['models', 'list'] });
             queryClient.invalidateQueries({ queryKey: ['models', 'channel'] });
             queryClient.invalidateQueries({ queryKey: ['groups', 'list'] });
@@ -294,6 +295,7 @@ export function useDeleteChannel() {
         onSuccess: () => {
             logger.log('渠道删除成功');
             queryClient.invalidateQueries({ queryKey: ['channels', 'list'] });
+            queryClient.invalidateQueries({ queryKey: ['channels', 'grants'] });
             queryClient.invalidateQueries({ queryKey: ['models', 'list'] });
             queryClient.invalidateQueries({ queryKey: ['models', 'channel'] });
             queryClient.invalidateQueries({ queryKey: ['groups', 'list'] });
@@ -323,6 +325,7 @@ export function useEnableChannel() {
         onSuccess: () => {
             logger.log('渠道状态更新成功');
             queryClient.invalidateQueries({ queryKey: ['channels', 'list'] });
+            queryClient.invalidateQueries({ queryKey: ['channels', 'grants'] });
             queryClient.invalidateQueries({ queryKey: ['models', 'channel'] });
         },
         onError: (error) => {

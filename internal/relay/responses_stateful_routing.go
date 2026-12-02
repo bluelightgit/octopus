@@ -348,11 +348,6 @@ func rememberResponsesAffinityRoute(apiKeyID int, lookupKeys []string, route aff
 	route.BaseURL = normalizeAffinityBaseURL(route.BaseURL)
 	route.Timestamp = time.Now()
 	for _, lookupKey := range compactStrings(lookupKeys) {
-		responsesAffinityStore.Store(responsesAffinityStoreKey(apiKeyID, lookupKey), &affinityRoute{
-			ChannelID:    route.ChannelID,
-			ChannelKeyID: route.ChannelKeyID,
-			BaseURL:      route.BaseURL,
-			Timestamp:    route.Timestamp,
-		})
+		responsesAffinityStore.Store(responsesAffinityStoreKey(apiKeyID, lookupKey), &route)
 	}
 }

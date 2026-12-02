@@ -59,12 +59,13 @@ type Group struct {
 }
 
 type GroupItem struct {
-	ID        int    `json:"id" gorm:"primaryKey"`
-	GroupID   int    `json:"group_id" gorm:"not null;index:idx_group_channel_model,unique"`
-	ChannelID int    `json:"channel_id" gorm:"not null;index:idx_group_channel_model,unique"`
-	ModelName string `json:"model_name" gorm:"not null;index:idx_group_channel_model,unique"`
-	Priority  int    `json:"priority"`
-	Weight    int    `json:"weight"`
+	ID             int    `json:"id" gorm:"primaryKey"`
+	GroupID        int    `json:"group_id" gorm:"not null;uniqueIndex:idx_group_channel_model_grant,priority:1"`
+	ChannelID      int    `json:"channel_id" gorm:"not null;uniqueIndex:idx_group_channel_model_grant,priority:2"`
+	ModelName      string `json:"model_name" gorm:"not null;uniqueIndex:idx_group_channel_model_grant,priority:3"`
+	ChannelGrantID int    `json:"channel_grant_id,omitempty" gorm:"not null;default:0;uniqueIndex:idx_group_channel_model_grant,priority:4"`
+	Priority       int    `json:"priority"`
+	Weight         int    `json:"weight"`
 }
 
 type GroupUpdateRequest struct {
@@ -85,10 +86,11 @@ type GroupUpdateRequest struct {
 }
 
 type GroupItemAddRequest struct {
-	ChannelID int    `json:"channel_id" binding:"required"`
-	ModelName string `json:"model_name" binding:"required"`
-	Priority  int    `json:"priority,omitempty"`
-	Weight    int    `json:"weight,omitempty"`
+	ChannelID      int    `json:"channel_id"`
+	ModelName      string `json:"model_name"`
+	ChannelGrantID int    `json:"channel_grant_id,omitempty"`
+	Priority       int    `json:"priority,omitempty"`
+	Weight         int    `json:"weight,omitempty"`
 }
 
 type GroupItemUpdateRequest struct {

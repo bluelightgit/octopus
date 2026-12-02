@@ -11,6 +11,7 @@ import (
 // coupling the balancer to protocol-specific request parsing.
 type IteratorOptions struct {
 	PreferChannelID      int
+	PreferChannelGrantID int
 	DisableSessionSticky bool
 }
 
@@ -41,18 +42,21 @@ func NewIteratorWithOptions(group model.Group, apiKeyID int, requestModel string
 	stickyIdx := -1
 	if len(candidates) > 0 {
 		targetChannelID := 0
+		targetGrantID := 0
 		if opts.PreferChannelID > 0 {
 			targetChannelID = opts.PreferChannelID
+			targetGrantID = opts.PreferChannelGrantID
 		} else if !opts.DisableSessionSticky && group.SessionKeepTime > 0 {
 			stickyTTL := time.Duration(group.SessionKeepTime) * time.Second
 			if sticky := GetSticky(apiKeyID, requestModel, stickyTTL); sticky != nil {
 				targetChannelID = sticky.ChannelID
+				targetGrantID = sticky.ChannelGrantID
 			}
 		}
 
 		if targetChannelID > 0 {
 			for i, item := range candidates {
-				if item.ChannelID == targetChannelID {
+				if item.ChannelID == targetChannelID && item.ChannelGrantID == targetGrantID {
 					if i > 0 {
 						// 将亲和通道移到最前面
 						targetItem := candidates[i]
@@ -85,6 +89,14 @@ func (it *Iterator) Item() model.GroupItem {
 	return it.candidates[it.index]
 }
 
+func (it *Iterator) CircuitModel() string {
+	item := it.Item()
+	if item.ChannelGrantID != 0 {
+		return fmt.Sprintf("\x00grant:%d", item.ChannelGrantID)
+	}
+	return item.ModelName
+}
+
 // IsSticky 当前候选是否为粘性通道
 func (it *Iterator) IsSticky() bool {
 	return it.stickyIdx >= 0 && it.index == it.stickyIdx
@@ -104,21 +116,22 @@ func (it *Iterator) Index() int {
 func (it *Iterator) Skip(channelID, channelKeyID int, channelName, msg string) {
 	it.count++
 	it.attempts = append(it.attempts, model.ChannelAttempt{
-		ChannelID:    channelID,
-		ChannelKeyID: channelKeyID,
-		ChannelName:  channelName,
-		ModelName:    it.candidates[it.index].ModelName,
-		AttemptNum:   it.count,
-		Status:       model.AttemptSkipped,
-		Sticky:       it.IsSticky(),
-		Msg:          msg,
+		ChannelID:      channelID,
+		ChannelKeyID:   channelKeyID,
+		ChannelGrantID: it.Item().ChannelGrantID,
+		ChannelName:    channelName,
+		ModelName:      it.candidates[it.index].ModelName,
+		AttemptNum:     it.count,
+		Status:         model.AttemptSkipped,
+		Sticky:         it.IsSticky(),
+		Msg:            msg,
 	})
 }
 
 // SkipCircuitBreak 检查熔断状态，若已熔断自动记录（含剩余冷却时间）并返回 true
 func (it *Iterator) SkipCircuitBreak(channelID, channelKeyID int, channelName string) bool {
 	modelName := it.candidates[it.index].ModelName
-	tripped, remaining := IsTripped(channelID, channelKeyID, modelName)
+	tripped, remaining := IsTripped(channelID, channelKeyID, it.CircuitModel())
 	if !tripped {
 		return false
 	}
@@ -128,14 +141,15 @@ func (it *Iterator) SkipCircuitBreak(channelID, channelKeyID int, channelName st
 	}
 	it.count++
 	it.attempts = append(it.attempts, model.ChannelAttempt{
-		ChannelID:    channelID,
-		ChannelKeyID: channelKeyID,
-		ChannelName:  channelName,
-		ModelName:    modelName,
-		AttemptNum:   it.count,
-		Status:       model.AttemptCircuitBreak,
-		Sticky:       it.IsSticky(),
-		Msg:          msg,
+		ChannelID:      channelID,
+		ChannelKeyID:   channelKeyID,
+		ChannelGrantID: it.Item().ChannelGrantID,
+		ChannelName:    channelName,
+		ModelName:      modelName,
+		AttemptNum:     it.count,
+		Status:         model.AttemptCircuitBreak,
+		Sticky:         it.IsSticky(),
+		Msg:            msg,
 	})
 	return true
 }
@@ -145,12 +159,13 @@ func (it *Iterator) StartAttempt(channelID, channelKeyID int, channelName string
 	it.count++
 	return &AttemptSpan{
 		attempt: model.ChannelAttempt{
-			ChannelID:    channelID,
-			ChannelKeyID: channelKeyID,
-			ChannelName:  channelName,
-			ModelName:    it.candidates[it.index].ModelName,
-			AttemptNum:   it.count,
-			Sticky:       it.IsSticky(),
+			ChannelID:      channelID,
+			ChannelKeyID:   channelKeyID,
+			ChannelGrantID: it.Item().ChannelGrantID,
+			ChannelName:    channelName,
+			ModelName:      it.candidates[it.index].ModelName,
+			AttemptNum:     it.count,
+			Sticky:         it.IsSticky(),
 		},
 		startTime: time.Now(),
 		iter:      it,

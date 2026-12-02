@@ -402,11 +402,6 @@ func rememberConversationAffinityRoute(apiKeyID int, lookupKeys []string, route 
 	route.BaseURL = normalizeAffinityBaseURL(route.BaseURL)
 	route.Timestamp = time.Now()
 	for _, lookupKey := range compactStrings(lookupKeys) {
-		conversationAffinityStore.Store(conversationAffinityStoreKey(apiKeyID, lookupKey), &affinityRoute{
-			ChannelID:    route.ChannelID,
-			ChannelKeyID: route.ChannelKeyID,
-			BaseURL:      route.BaseURL,
-			Timestamp:    route.Timestamp,
-		})
+		conversationAffinityStore.Store(conversationAffinityStoreKey(apiKeyID, lookupKey), &route)
 	}
 }

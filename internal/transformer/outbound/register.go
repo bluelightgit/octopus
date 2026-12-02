@@ -17,7 +17,15 @@ const (
 	OutboundTypeGemini
 	OutboundTypeVolcengine
 	OutboundTypeOpenAIEmbedding
+	OutboundTypeOpenAIImageGeneration
+	OutboundTypeOpenAIImageEdit
+	OutboundTypeOpenAITranscription
+	OutboundTypeOpenAIRealtime
 )
+
+func IsChannelGrantType(channelType OutboundType) bool {
+	return channelType >= OutboundTypeOpenAIChat && channelType <= OutboundTypeOpenAIRealtime
+}
 
 // EmbeddingChannelTypes 定义支持 embedding 请求的 channel 类型集合
 var EmbeddingChannelTypes = map[OutboundType]bool{

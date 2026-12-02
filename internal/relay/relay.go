@@ -79,8 +79,10 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	}
 	if responsesStateful != nil && responsesStateful.HasPinnedRoute() {
 		iterOpts.PreferChannelID = responsesStateful.PinnedRoute.ChannelID
+		iterOpts.PreferChannelGrantID = responsesStateful.PinnedRoute.ChannelGrantID
 	} else if conversationAffinity != nil && conversationAffinity.HasPreferredRoute() {
 		iterOpts.PreferChannelID = conversationAffinity.PreferredRoute.ChannelID
+		iterOpts.PreferChannelGrantID = conversationAffinity.PreferredRoute.ChannelGrantID
 	}
 
 	primaryGroup := cloneGroupWithItems(group, protocolPlan.Primary)
@@ -140,13 +142,13 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 			}
 
 			item := activeIter.Item()
-			if req.responsesStateful != nil && req.responsesStateful.HasPinnedRoute() && item.ChannelID == req.responsesStateful.PinnedRoute.ChannelID {
+			if req.responsesStateful != nil && req.responsesStateful.HasPinnedRoute() && req.responsesStateful.PinnedRoute.matchesItem(item) {
 				matchedPinnedRoute = true
 			}
-			if req.conversationAffinity != nil && req.conversationAffinity.HasPreferredRoute() && item.ChannelID == req.conversationAffinity.PreferredRoute.ChannelID {
+			if req.conversationAffinity != nil && req.conversationAffinity.HasPreferredRoute() && req.conversationAffinity.PreferredRoute.matchesItem(item) {
 				matchedPinnedRoute = true
 			}
-			channel, err := op.ChannelGet(item.ChannelID, c.Request.Context())
+			channel, grantKeyID, err := groupItemChannel(c.Request.Context(), item)
 			if err != nil {
 				log.Warnf("failed to get channel %d: %v", item.ChannelID, err)
 				activeIter.Skip(item.ChannelID, 0, fmt.Sprintf("channel_%d", item.ChannelID), fmt.Sprintf("channel not found: %v", err))
@@ -179,7 +181,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 			var usedKey dbmodel.ChannelKey
 			if req.responsesStateful != nil && req.responsesStateful.HasPinnedRoute() {
 				pinnedRoute := req.responsesStateful.PinnedRoute
-				if channel.ID != pinnedRoute.ChannelID {
+				if !pinnedRoute.matchesItem(item) {
 					activeIter.Skip(channel.ID, 0, channel.Name, fmt.Sprintf("responses stateful route pinned to channel %d", pinnedRoute.ChannelID))
 					continue
 				}
@@ -208,7 +210,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 				}
 				usedKey = pinnedKey
 			} else {
-				if req.conversationAffinity != nil && req.conversationAffinity.HasPreferredRoute() && channel.ID == req.conversationAffinity.PreferredRoute.ChannelID {
+				if req.conversationAffinity != nil && req.conversationAffinity.HasPreferredRoute() && req.conversationAffinity.PreferredRoute.matchesItem(item) {
 					preferredRoute := req.conversationAffinity.PreferredRoute
 					if preferredBaseURL, ok := findPinnedBaseURL(channel, preferredRoute.BaseURL); ok {
 						selectedBaseURL = preferredBaseURL
@@ -218,10 +220,10 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 					}
 				}
 				if usedKey.ChannelKey == "" {
-					usedKey = channel.GetChannelKey()
+					usedKey, _ = findPinnedChannelKey(channel, grantKeyID)
 				}
 				if usedKey.ChannelKey == "" {
-					activeIter.Skip(channel.ID, 0, channel.Name, "no available key")
+					activeIter.Skip(channel.ID, grantKeyID, channel.Name, "no available key")
 					continue
 				}
 			}
@@ -231,7 +233,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 					stopRetries = true
 					break
 				}
-				if req.conversationAffinity != nil && req.conversationAffinity.HasPreferredRoute() && req.conversationAffinity.BlocksCrossRouteFailover() && channel.ID == req.conversationAffinity.PreferredRoute.ChannelID {
+				if req.conversationAffinity != nil && req.conversationAffinity.HasPreferredRoute() && req.conversationAffinity.BlocksCrossRouteFailover() && req.conversationAffinity.PreferredRoute.matchesItem(item) {
 					lastErr = fmt.Errorf("conversation affinity route is unavailable because the pinned route is circuit broken")
 					stopRetries = true
 					break
@@ -411,27 +413,29 @@ func (ra *relayAttempt) attempt() attemptResult {
 		})
 
 		// 熔断器：记录成功
-		balancer.RecordSuccess(ra.channel.ID, ra.usedKey.ID, ra.internalRequest.Model)
+		balancer.RecordSuccess(ra.channel.ID, ra.usedKey.ID, ra.iter.CircuitModel())
 		// 仅在未启用统一路由亲和时，保留旧的模型级 sticky。
 		if ra.routeAffinityMode != dbmodel.GroupRouteAffinityModeOff && ra.responsesStateful == nil && ra.conversationAffinity == nil {
-			balancer.SetSticky(ra.apiKeyID, ra.requestModel, ra.channel.ID, ra.usedKey.ID)
+			balancer.SetSticky(ra.apiKeyID, ra.requestModel, ra.channel.ID, ra.usedKey.ID, ra.iter.Item().ChannelGrantID)
 		}
 		if ra.responsesStateful != nil {
 			lookupKeys := ra.responsesStateful.AllLookupKeys()
 			if len(lookupKeys) > 0 {
 				rememberResponsesAffinityRoute(ra.apiKeyID, lookupKeys, affinityRoute{
-					ChannelID:    ra.channel.ID,
-					ChannelKeyID: ra.usedKey.ID,
-					BaseURL:      ra.selectedBaseURL,
+					ChannelID:      ra.channel.ID,
+					ChannelKeyID:   ra.usedKey.ID,
+					ChannelGrantID: ra.iter.Item().ChannelGrantID,
+					BaseURL:        ra.selectedBaseURL,
 				})
 				ra.tracef("responses_stateful_bound: lookup_keys=%d channel=%d key_id=%d base_url=%s", len(lookupKeys), ra.channel.ID, ra.usedKey.ID, normalizeAffinityBaseURL(ra.selectedBaseURL))
 			}
 		}
 		if ra.conversationAffinity != nil && len(ra.conversationAffinity.LookupKeys) > 0 {
 			rememberConversationAffinityRoute(ra.apiKeyID, ra.conversationAffinity.LookupKeys, affinityRoute{
-				ChannelID:    ra.channel.ID,
-				ChannelKeyID: ra.usedKey.ID,
-				BaseURL:      ra.selectedBaseURL,
+				ChannelID:      ra.channel.ID,
+				ChannelKeyID:   ra.usedKey.ID,
+				ChannelGrantID: ra.iter.Item().ChannelGrantID,
+				BaseURL:        ra.selectedBaseURL,
 			})
 			ra.tracef("conversation_affinity_bound: lookup_keys=%d channel=%d key_id=%d base_url=%s", len(ra.conversationAffinity.LookupKeys), ra.channel.ID, ra.usedKey.ID, normalizeAffinityBaseURL(ra.selectedBaseURL))
 		}
@@ -451,7 +455,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 	})
 
 	// 熔断器：记录失败
-	balancer.RecordFailure(ra.channel.ID, ra.usedKey.ID, ra.internalRequest.Model)
+	balancer.RecordFailure(ra.channel.ID, ra.usedKey.ID, ra.iter.CircuitModel())
 
 	written := ra.c.Writer.Written()
 	ra.tracef("attempt_result: channel=%s failed status=%d written=%t error=%s", ra.channel.Name, statusCode, written, fwdErr.Error())
@@ -482,7 +486,7 @@ func (ra *relayAttempt) shouldStopCrossRouteRetry(cause error) bool {
 			return true
 		}
 	}
-	if ra.conversationAffinity != nil && ra.conversationAffinity.BlocksCrossRouteFailover() && ra.conversationAffinity.HasPreferredRoute() && ra.channel != nil && ra.channel.ID == ra.conversationAffinity.PreferredRoute.ChannelID {
+	if ra.conversationAffinity != nil && ra.conversationAffinity.BlocksCrossRouteFailover() && ra.conversationAffinity.HasPreferredRoute() && ra.conversationAffinity.PreferredRoute.matchesItem(ra.iter.Item()) {
 		ra.tracef("conversation_affinity_stop_retry: reason=pinned_route_failed")
 		return true
 	}

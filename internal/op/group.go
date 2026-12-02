@@ -70,6 +70,8 @@ func GroupGetEnabledMap(name string, ctx context.Context) (model.Group, error) {
 }
 
 func GroupCreate(group *model.Group, ctx context.Context) error {
+	channelGrantConfigMu.Lock()
+	defer channelGrantConfigMu.Unlock()
 	if group.PreferredProtocolFamily == "" {
 		group.PreferredProtocolFamily = model.GroupProtocolFamilyAuto
 	}
@@ -81,7 +83,13 @@ func GroupCreate(group *model.Group, ctx context.Context) error {
 	}
 	group.RouteAffinityMode = model.ResolveGroupRouteAffinityMode(group.RouteAffinityMode, group.ResponsesStatefulRouting)
 	syncGroupRouteAffinityFields(group)
-	if err := db.GetDB().WithContext(ctx).Create(group).Error; err != nil {
+	conn := db.GetDB().WithContext(ctx)
+	for i := range group.Items {
+		if err := bindChannelGrant(conn, &group.Items[i]); err != nil {
+			return err
+		}
+	}
+	if err := conn.Create(group).Error; err != nil {
 		return err
 	}
 	groupCache.Set(group.ID, *group)
@@ -90,6 +98,8 @@ func GroupCreate(group *model.Group, ctx context.Context) error {
 }
 
 func GroupUpdate(req *model.GroupUpdateRequest, ctx context.Context) (*model.Group, error) {
+	channelGrantConfigMu.Lock()
+	defer channelGrantConfigMu.Unlock()
 	oldGroup, ok := groupCache.Get(req.ID)
 	if !ok {
 		return nil, fmt.Errorf("group not found")
@@ -195,11 +205,16 @@ func GroupUpdate(req *model.GroupUpdateRequest, ctx context.Context) (*model.Gro
 		newItems := make([]model.GroupItem, len(req.ItemsToAdd))
 		for i, item := range req.ItemsToAdd {
 			newItems[i] = model.GroupItem{
-				GroupID:   req.ID,
-				ChannelID: item.ChannelID,
-				ModelName: item.ModelName,
-				Priority:  item.Priority,
-				Weight:    item.Weight,
+				GroupID:        req.ID,
+				ChannelID:      item.ChannelID,
+				ModelName:      item.ModelName,
+				ChannelGrantID: item.ChannelGrantID,
+				Priority:       item.Priority,
+				Weight:         item.Weight,
+			}
+			if err := bindChannelGrant(tx, &newItems[i]); err != nil {
+				tx.Rollback()
+				return nil, err
 			}
 		}
 		if err := tx.Create(&newItems).Error; err != nil {
@@ -226,6 +241,8 @@ func GroupUpdate(req *model.GroupUpdateRequest, ctx context.Context) (*model.Gro
 }
 
 func GroupDel(id int, ctx context.Context) error {
+	channelGrantConfigMu.Lock()
+	defer channelGrantConfigMu.Unlock()
 	group, ok := groupCache.Get(id)
 	if !ok {
 		return fmt.Errorf("group not found")
@@ -258,11 +275,17 @@ func GroupDel(id int, ctx context.Context) error {
 }
 
 func GroupItemAdd(item *model.GroupItem, ctx context.Context) error {
+	channelGrantConfigMu.Lock()
+	defer channelGrantConfigMu.Unlock()
 	if _, ok := groupCache.Get(item.GroupID); !ok {
 		return fmt.Errorf("group not found")
 	}
 
-	if err := db.GetDB().WithContext(ctx).Create(item).Error; err != nil {
+	conn := db.GetDB().WithContext(ctx)
+	if err := bindChannelGrant(conn, item); err != nil {
+		return err
+	}
+	if err := conn.Create(item).Error; err != nil {
 		return err
 	}
 
@@ -273,6 +296,8 @@ func GroupItemBatchAdd(groupID int, items []model.GroupIDAndLLMName, ctx context
 	if len(items) == 0 {
 		return nil
 	}
+	channelGrantConfigMu.Lock()
+	defer channelGrantConfigMu.Unlock()
 
 	group, ok := groupCache.Get(groupID)
 	if !ok {
@@ -280,6 +305,9 @@ func GroupItemBatchAdd(groupID int, items []model.GroupIDAndLLMName, ctx context
 	}
 
 	seen := make(map[string]struct{}, len(items))
+	for _, item := range group.Items {
+		seen[fmt.Sprintf("%d|%s", item.ChannelID, item.ModelName)] = struct{}{}
+	}
 	uniq := make([]model.GroupIDAndLLMName, 0, len(items))
 	for _, it := range items {
 		if it.ChannelID == 0 || it.ModelName == "" {
@@ -317,7 +345,7 @@ func GroupItemBatchAdd(groupID int, items []model.GroupIDAndLLMName, ctx context
 
 	if err := db.GetDB().WithContext(ctx).
 		Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "group_id"}, {Name: "channel_id"}, {Name: "model_name"}},
+			Columns:   []clause.Column{{Name: "group_id"}, {Name: "channel_id"}, {Name: "model_name"}, {Name: "channel_grant_id"}},
 			DoNothing: true,
 		}).
 		Create(&newItems).Error; err != nil {
@@ -328,7 +356,17 @@ func GroupItemBatchAdd(groupID int, items []model.GroupIDAndLLMName, ctx context
 }
 
 func GroupItemUpdate(item *model.GroupItem, ctx context.Context) error {
-	if err := db.GetDB().WithContext(ctx).Model(item).
+	channelGrantConfigMu.Lock()
+	defer channelGrantConfigMu.Unlock()
+	conn := db.GetDB().WithContext(ctx)
+	var stored model.GroupItem
+	if err := conn.First(&stored, item.ID).Error; err != nil {
+		return err
+	}
+	if stored.ChannelGrantID != 0 && item.ModelName != stored.ModelName {
+		return fmt.Errorf("the model of a channel grant member is fixed")
+	}
+	if err := conn.Model(item).
 		Select("ModelName", "Priority", "Weight").
 		Updates(item).Error; err != nil {
 		return err
@@ -338,6 +376,8 @@ func GroupItemUpdate(item *model.GroupItem, ctx context.Context) error {
 }
 
 func GroupItemDel(id int, ctx context.Context) error {
+	channelGrantConfigMu.Lock()
+	defer channelGrantConfigMu.Unlock()
 	var item model.GroupItem
 	if err := db.GetDB().WithContext(ctx).First(&item, id).Error; err != nil {
 		return fmt.Errorf("group item not found")
@@ -365,7 +405,7 @@ func GroupItemBatchDelByChannelAndModels(keys []model.GroupIDAndLLMName, ctx con
 	if err := db.GetDB().WithContext(ctx).
 		Model(&model.GroupItem{}).
 		Distinct("group_id").
-		Where("(channel_id, model_name) IN ?", conditions).
+		Where("channel_grant_id = 0 AND (channel_id, model_name) IN ?", conditions).
 		Pluck("group_id", &groupIDs).Error; err != nil {
 		return fmt.Errorf("failed to find group ids: %w", err)
 	}
@@ -375,7 +415,7 @@ func GroupItemBatchDelByChannelAndModels(keys []model.GroupIDAndLLMName, ctx con
 	}
 
 	if err := db.GetDB().WithContext(ctx).
-		Where("(channel_id, model_name) IN ?", conditions).
+		Where("channel_grant_id = 0 AND (channel_id, model_name) IN ?", conditions).
 		Delete(&model.GroupItem{}).Error; err != nil {
 		return fmt.Errorf("failed to delete group items: %w", err)
 	}

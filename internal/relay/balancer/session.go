@@ -8,9 +8,10 @@ import (
 
 // SessionEntry 会话保持条目
 type SessionEntry struct {
-	ChannelID    int
-	ChannelKeyID int
-	Timestamp    time.Time
+	ChannelID      int
+	ChannelKeyID   int
+	ChannelGrantID int
+	Timestamp      time.Time
 }
 
 // 全局会话存储
@@ -41,11 +42,12 @@ func GetSticky(apiKeyID int, requestModel string, ttl time.Duration) *SessionEnt
 }
 
 // SetSticky 写入/更新粘性记录
-func SetSticky(apiKeyID int, requestModel string, channelID, keyID int) {
+func SetSticky(apiKeyID int, requestModel string, channelID, keyID, grantID int) {
 	key := sessionKey(apiKeyID, requestModel)
 	globalSession.Store(key, &SessionEntry{
-		ChannelID:    channelID,
-		ChannelKeyID: keyID,
-		Timestamp:    time.Now(),
+		ChannelID:      channelID,
+		ChannelKeyID:   keyID,
+		ChannelGrantID: grantID,
+		Timestamp:      time.Now(),
 	})
 }

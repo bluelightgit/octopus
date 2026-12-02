@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState, type FormEvent } from 'react';
 import { Check, ChevronDownIcon, HelpCircle, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import * as AccordionPrimitive from '@radix-ui/react-accordion';
-import { useModelChannelList, type LLMChannel } from '@/api/endpoints/model';
+import type { LLMChannel } from '@/api/endpoints/model';
 import { Button } from '@/components/ui/button';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Switch } from '@/components/ui/switch';
@@ -16,7 +16,7 @@ import { getModelIcon } from '@/lib/model-icons';
 import { GroupProtocolFamily, GroupProtocolRoutingMode, GroupRouteAffinityMode, type GroupMode } from '@/api/endpoints/group';
 import type { SelectedMember } from './ItemList';
 import { MemberList } from './ItemList';
-import { matchesGroupName, memberKey, normalizeKey, MODE_LABELS } from './utils';
+import { matchesGroupName, memberKey, normalizeKey, MODE_LABELS, useGroupModelChannels } from './utils';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
 
 
@@ -74,7 +74,7 @@ function ModelPickerSection({
                 return acc;
             }
 
-            const models = channel.models.filter((model) => model.name.toLowerCase().includes(normalizedSearch));
+            const models = channel.models.filter((model) => model.name.toLowerCase().includes(normalizedSearch) || model.grant_label?.toLowerCase().includes(normalizedSearch));
             if (models.length > 0) acc.push({ ...channel, models });
             return acc;
         }, []);
@@ -153,7 +153,10 @@ function ModelPickerSection({
                                                 >
                                                     <span className="flex items-center gap-2 min-w-0">
                                                         <Avatar size={16} />
-                                                        <span className="text-sm font-medium truncate">{m.name}</span>
+                                                        <span className="min-w-0 flex flex-col">
+                                                            <span className="text-sm font-medium truncate">{m.name}</span>
+                                                            {m.grant_label && <span className="text-xs text-muted-foreground truncate">{m.grant_label}</span>}
+                                                        </span>
                                                     </span>
 
                                                     <span className="shrink-0 text-muted-foreground">
@@ -281,7 +284,7 @@ export function GroupEditor({
     onCancel?: () => void;
 }) {
     const t = useTranslations('group');
-    const { data: modelChannels = [] } = useModelChannelList();
+    const modelChannels = useGroupModelChannels();
 
     const [groupName, setGroupName] = useState(initial?.name ?? '');
     const [matchRegex, setMatchRegex] = useState(initial?.match_regex ?? '');
@@ -313,13 +316,13 @@ export function GroupEditor({
         if (regexKey) {
             try {
                 const re = parseRegex(regexKey);
-                return { matchedModelChannels: modelChannels.filter((mc) => re.test(mc.name)), regexError: '' };
+                return { matchedModelChannels: modelChannels.filter((mc) => !mc.channel_grant_id && re.test(mc.name)), regexError: '' };
             } catch (e) {
                 return { matchedModelChannels: [], regexError: (e as Error)?.message ?? 'Invalid regex' };
             }
         }
         if (!groupKey) return { matchedModelChannels: [], regexError: '' };
-        return { matchedModelChannels: modelChannels.filter((mc) => matchesGroupName(mc.name, groupKey)), regexError: '' };
+        return { matchedModelChannels: modelChannels.filter((mc) => !mc.channel_grant_id && matchesGroupName(mc.name, groupKey)), regexError: '' };
     }, [groupKey, regexKey, modelChannels]);
 
     const handleAddMember = useCallback((channel: LLMChannel) => {

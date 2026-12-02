@@ -546,6 +546,21 @@
         }
     },
     "channel": {
+        "grants": {
+            "title": "Model grants",
+            "loading": "Loading model grants…",
+            "loadFailed": "Could not load model grants.",
+            "unavailable": "Unavailable",
+            "model": "Upstream model ID",
+            "key": "Channel key",
+            "protocol": "Upstream protocol",
+            "chooseKey": "Choose a key",
+            "saveKey": "Save a channel key before adding a model grant.",
+            "add": "Add grant",
+            "remove": "Remove grant",
+            "removeHint": "This will also remove the grant from model groups.",
+            "cancel": "Cancel"
+        },
         "card": {
             "requestCount": "Requests",
             "totalCost": "Total Cost",
