@@ -836,6 +836,13 @@ func (ra *relayAttempt) forward() (int, error) {
 		return 0, fmt.Errorf("failed to create request: %w", err)
 	}
 
+	if ra.channel.ParamOverride != nil {
+		if err := applyChannelParameterOverride(outboundRequest, *ra.channel.ParamOverride, ra.channel.Type); err != nil {
+			ra.tracef("param_override_skipped: %v", err)
+			log.Warnf("skipping parameter override for channel %d: %v", ra.channel.ID, err)
+		}
+	}
+
 	// 复制请求头
 	ra.copyHeaders(outboundRequest)
 
