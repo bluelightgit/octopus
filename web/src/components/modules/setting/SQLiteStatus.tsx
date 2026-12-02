@@ -1,7 +1,7 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
-import { AlertTriangle, Database, Loader2, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Database, RefreshCw } from 'lucide-react';
 import { useSQLiteCheckpoint, useSQLiteStatus } from '@/api/endpoints/setting';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/common/Toast';
@@ -40,6 +40,10 @@ export function SettingSQLiteStatus() {
     const sqliteCheckpoint = useSQLiteCheckpoint();
     const sqliteStatus = sqliteStatusQuery.data;
 
+    if (!sqliteStatus?.is_sqlite) {
+        return null;
+    }
+
     const handleSQLiteCheckpoint = () => {
         sqliteCheckpoint.mutate(undefined, {
             onSuccess: (result) => {
@@ -62,7 +66,7 @@ export function SettingSQLiteStatus() {
         });
     };
 
-    const sqliteRows = sqliteStatus?.is_sqlite ? [
+    const sqliteRows = [
         { label: t('info.sqlite.journalMode'), value: sqliteStatus.journal_mode || t('info.unknown') },
         { label: t('info.sqlite.autoVacuumMode'), value: sqliteStatus.auto_vacuum_mode || t('info.unknown') },
         { label: t('info.sqlite.walAutoCheckpoint'), value: formatCount(sqliteStatus.wal_auto_checkpoint) },
@@ -70,7 +74,7 @@ export function SettingSQLiteStatus() {
         { label: t('info.sqlite.pageCount'), value: formatCount(sqliteStatus.page_count) },
         { label: t('info.sqlite.freelistCount'), value: formatCount(sqliteStatus.freelist_count) },
         { label: t('info.sqlite.dbPath'), value: sqliteStatus.db_path || '--', mono: true },
-    ] : [];
+    ];
 
     return (
         <div className="rounded-3xl border border-border bg-card p-6 space-y-5">
@@ -88,7 +92,7 @@ export function SettingSQLiteStatus() {
                         variant="outline"
                         size="sm"
                         onClick={handleSQLiteCheckpoint}
-                        disabled={sqliteCheckpoint.isPending || sqliteStatusQuery.isLoading || !sqliteStatus?.is_sqlite}
+                        disabled={sqliteCheckpoint.isPending}
                         className="rounded-xl"
                     >
                         <Database className={sqliteCheckpoint.isPending ? 'size-4 animate-pulse' : 'size-4'} />
@@ -108,18 +112,9 @@ export function SettingSQLiteStatus() {
                 </div>
             </div>
 
-            {sqliteStatusQuery.isLoading ? (
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <Loader2 className="size-4 animate-spin" />
-                    {t('info.sqlite.loading')}
-                </div>
-            ) : sqliteStatusQuery.isError ? (
+            {sqliteStatusQuery.isError ? (
                 <div className="rounded-xl border border-destructive/20 bg-destructive/10 px-3 py-2 text-sm text-destructive">
                     {t('info.sqlite.loadFailed')}
-                </div>
-            ) : !sqliteStatus?.is_sqlite ? (
-                <div className="rounded-xl border border-border/70 bg-background/70 px-3 py-2 text-sm text-muted-foreground">
-                    {t('info.sqlite.notSqlite')}
                 </div>
             ) : (
                 <>
