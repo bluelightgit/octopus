@@ -675,16 +675,6 @@ func (ra *relayAttempt) isPassthroughTerminalEvent(eventType, data string) bool 
 	}
 
 	switch ra.internalRequest.RawAPIFormat {
-	case model.APIFormatOpenAIResponse:
-		var payload struct {
-			Type string `json:"type"`
-		}
-		if err := json.Unmarshal([]byte(data), &payload); err == nil {
-			switch payload.Type {
-			case "response.completed", "response.incomplete", "response.failed", "error":
-				return true
-			}
-		}
 	case model.APIFormatOpenAIChatCompletion:
 		var payload struct {
 			Choices []struct {
@@ -762,6 +752,7 @@ type responsesEventProgress struct {
 	Meaningful bool
 	Terminal   bool
 	KeepAlive  bool
+	Failure    error
 }
 
 func inspectResponsesEvent(data string) responsesEventProgress {
@@ -774,7 +765,15 @@ func inspectResponsesEvent(data string) responsesEventProgress {
 	}
 
 	var meta struct {
-		Type string `json:"type"`
+		Type     string            `json:"type"`
+		Delta    json.RawMessage   `json:"delta"`
+		Code     string            `json:"code"`
+		Message  string            `json:"message"`
+		Error    model.ErrorDetail `json:"error"`
+		Response struct {
+			Status string            `json:"status"`
+			Error  model.ErrorDetail `json:"error"`
+		} `json:"response"`
 	}
 	if err := json.Unmarshal([]byte(payload), &meta); err != nil {
 		log.Warnf("failed to inspect responses event payload: %v", err)
@@ -788,12 +787,38 @@ func inspectResponsesEvent(data string) responsesEventProgress {
 	}
 
 	switch eventType {
-	case "response.created", "response.in_progress", "response.output_item.added", "response.content_part.added", "response.reasoning_summary_part.added", "response.output_item.done", "response.content_part.done", "response.reasoning_summary_part.done":
+	case "response.created", "response.in_progress", "response.queued", "response.output_item.added", "response.content_part.added", "response.reasoning_summary_part.added", "response.output_item.done", "response.content_part.done", "response.reasoning_summary_part.done":
 		return responsesEventProgress{EventType: eventType, KeepAlive: true}
-	case "response.output_text.delta", "response.output_text.done", "response.reasoning_summary_text.delta", "response.reasoning_summary_text.done", "response.reasoning_text.delta", "response.reasoning_text.done", "response.function_call_arguments.delta", "response.function_call_arguments.done", "response.refusal.delta", "response.refusal.done":
+	case "response.output_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.function_call_arguments.delta", "response.refusal.delta":
+		meaningful := len(meta.Delta) > 0 && !bytes.Equal(meta.Delta, []byte(`""`)) && !bytes.Equal(meta.Delta, []byte("null"))
+		return responsesEventProgress{EventType: eventType, Meaningful: meaningful, KeepAlive: true}
+	case "response.output_text.done", "response.reasoning_summary_text.done", "response.reasoning_text.done", "response.function_call_arguments.done", "response.refusal.done":
 		return responsesEventProgress{EventType: eventType, Meaningful: true, KeepAlive: true}
-	case "response.completed", "response.incomplete", "response.failed", "error":
-		return responsesEventProgress{EventType: eventType, Terminal: true, KeepAlive: true}
+	case "response.completed", "response.incomplete", "response.failed", "response.cancelled", "error":
+		progress := responsesEventProgress{EventType: eventType, Terminal: true, KeepAlive: true}
+		if eventType == "response.incomplete" || (eventType == "response.completed" && (meta.Response.Status == "" || meta.Response.Status == "completed")) {
+			return progress
+		}
+		detail := meta.Response.Error
+		if detail.Message == "" && detail.Code == "" {
+			detail = meta.Error
+		}
+		if detail.Code == "" {
+			detail.Code = meta.Code
+		}
+		if detail.Message == "" {
+			detail.Message = meta.Message
+		}
+		message := "upstream Responses stream returned " + eventType
+		if eventType == "response.completed" {
+			message += " with status " + meta.Response.Status
+		}
+		if detail.Message != "" {
+			message += ": " + detail.Message
+		}
+		detail.Message = message
+		progress.Failure = &model.ResponseError{Detail: detail}
+		return progress
 	default:
 		// Treat unknown Responses events conservatively so a new prelude-only event family
 		// does not leak to the client and permanently disable retry.
@@ -940,20 +965,12 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 		log.Infof("SSE passthrough enabled for channel %s", ra.channel.Name)
 	}
 
-	// 设置 SSE 响应头
-	ra.c.Header("Content-Type", "text/event-stream")
-	ra.c.Header("Cache-Control", "no-cache")
-	ra.c.Header("Connection", "keep-alive")
-	ra.c.Header("X-Accel-Buffering", "no")
-
 	firstToken := true
 	sawAnyEvent := false
 	sawTerminalEvent := false
-	bufferPrelude := responsesPassthrough && ra.shouldBufferPreludeUntilMeaningfulOutput()
 	type pendingSSEChunk struct {
-		eventType string
-		data      string
-		encoded   []byte
+		data    string
+		encoded []byte
 	}
 	pendingPrelude := make([]pendingSSEChunk, 0, 4)
 
@@ -1007,11 +1024,17 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 		}()
 	}
 
-	ra.tracef("stream_open: status=%d content_type=%s passthrough=%t responses_passthrough=%t buffer_prelude=%t first_meaningful_timeout=%s idle_timeout=%s", response.StatusCode, strings.TrimSpace(response.Header.Get("Content-Type")), passthroughSSE, responsesPassthrough, bufferPrelude, formatRelayTimeout(firstMeaningfulOutputTimeout), formatRelayTimeout(relayStreamIdleTimeout))
+	ra.tracef("stream_open: status=%d content_type=%s passthrough=%t responses_passthrough=%t buffer_prelude=%t first_meaningful_timeout=%s idle_timeout=%s", response.StatusCode, strings.TrimSpace(response.Header.Get("Content-Type")), passthroughSSE, responsesPassthrough, responsesPassthrough, formatRelayTimeout(firstMeaningfulOutputTimeout), formatRelayTimeout(relayStreamIdleTimeout))
 
 	writeChunk := func(chunk []byte) {
 		if len(chunk) == 0 {
 			return
+		}
+		if !ra.c.Writer.Written() {
+			ra.c.Header("Content-Type", "text/event-stream")
+			ra.c.Header("Cache-Control", "no-cache")
+			ra.c.Header("Connection", "keep-alive")
+			ra.c.Header("X-Accel-Buffering", "no")
 		}
 		if ra.metrics != nil {
 			ra.metrics.RecordClientChunk(time.Now(), chunk)
@@ -1020,7 +1043,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 		ra.c.Writer.Flush()
 	}
 
-	writePassthroughChunk := func(eventType, rawData string, chunk []byte) {
+	writePassthroughChunk := func(rawData string, chunk []byte) {
 		if len(chunk) == 0 {
 			return
 		}
@@ -1035,9 +1058,9 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 			ra.tracef("stream_prelude_flush: buffered_chunks=%d", len(pendingPrelude))
 		}
 		for _, chunk := range pendingPrelude {
-			writePassthroughChunk(chunk.eventType, chunk.data, chunk.encoded)
+			writePassthroughChunk(chunk.data, chunk.encoded)
 		}
-		pendingPrelude = pendingPrelude[:0]
+		pendingPrelude = nil
 	}
 
 	streamEventIndex := 0
@@ -1102,7 +1125,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 			streamEventIndex++
 
 			var responsesProgress responsesEventProgress
-			if bufferPrelude || responsesPassthrough {
+			if responsesPassthrough {
 				responsesProgress = inspectResponsesEvent(r.data)
 			}
 			if responsesPassthrough && ra.metrics != nil {
@@ -1123,15 +1146,20 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 			)
 
 			if passthroughSSE {
-				terminal = ra.isPassthroughTerminalEvent(r.eventType, r.data)
 				if responsesPassthrough {
-					if responsesProgress.Terminal {
-						terminal = true
+					terminal = responsesProgress.Terminal
+					if responsesProgress.Failure != nil {
+						ra.metrics.SetFailureStage("upstream_stream_failure")
+						if firstToken {
+							return responsesProgress.Failure
+						}
 					}
 					if !responsesProgress.KeepAlive && !responsesProgress.Meaningful && !responsesProgress.Terminal {
 						ra.tracef("stream_event#%d action=drop_non_progress_event", streamEventIndex)
 						continue
 					}
+				} else {
+					terminal = ra.isPassthroughTerminalEvent(r.eventType, r.data)
 				}
 				if r.data == "" {
 					if terminal {
@@ -1168,7 +1196,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 						firstToken = false
 					}
 					flushPendingPrelude()
-					writePassthroughChunk(r.eventType, r.data, data)
+					writePassthroughChunk(r.data, data)
 					_ = response.Body.Close()
 					return nil
 				}
@@ -1206,15 +1234,10 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 				idleC = nil
 			}
 
-			if bufferPrelude && len(data) > 0 && firstToken {
-				if responsesProgress.Terminal {
-					terminal = true
-				}
-				if !responsesProgress.Meaningful && !terminal {
-					pendingPrelude = append(pendingPrelude, pendingSSEChunk{eventType: r.eventType, data: r.data, encoded: data})
-					ra.tracef("stream_event#%d action=buffer_prelude buffered_chunks=%d", streamEventIndex, len(pendingPrelude))
-					continue
-				}
+			if responsesPassthrough && firstToken && !responsesProgress.Meaningful && !terminal {
+				pendingPrelude = append(pendingPrelude, pendingSSEChunk{data: r.data, encoded: data})
+				ra.tracef("stream_event#%d action=buffer_prelude buffered_chunks=%d", streamEventIndex, len(pendingPrelude))
+				continue
 			}
 
 			if idleTimer != nil && !sawTerminalEvent {
@@ -1234,7 +1257,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 
 			flushPendingPrelude()
 			if passthroughSSE {
-				writePassthroughChunk(r.eventType, r.data, data)
+				writePassthroughChunk(r.data, data)
 			} else {
 				writeChunk(data)
 			}
@@ -1242,7 +1265,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 			if terminal && ra.shouldStopAfterStreamTerminal() {
 				ra.tracef("stream_terminal_return: event#%d", streamEventIndex)
 				_ = response.Body.Close()
-				return nil
+				return responsesProgress.Failure
 			}
 		}
 	}
