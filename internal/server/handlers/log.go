@@ -175,6 +175,11 @@ func streamLog(c *gin.Context) {
 	logChan := op.RelayLogSubscribe()
 	defer op.RelayLogUnsubscribe(logChan)
 
+	if _, err := c.Writer.WriteString(": connected\n\n"); err != nil {
+		return
+	}
+	c.Writer.Flush()
+
 	ctx := c.Request.Context()
 
 	for {
@@ -189,7 +194,9 @@ func streamLog(c *gin.Context) {
 			if err != nil {
 				continue
 			}
-			c.Writer.Write([]byte(fmt.Sprintf("data: %s\n\n", data)))
+			if _, err := fmt.Fprintf(c.Writer, "data: %s\n\n", data); err != nil {
+				return
+			}
 			c.Writer.Flush()
 		}
 	}
