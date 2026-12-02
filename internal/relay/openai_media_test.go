@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -116,8 +117,18 @@ func TestOpenAIMediaRelaysImagePreviewAndRetriesRejectedKey(t *testing.T) {
 		t.Fatalf("quota denial=%d, provider calls=%d", denied.StatusCode, upstreamCalls.Load())
 	}
 	entry := lastRelayLog(t, ctx)
-	if entry.RequestContent != "" || entry.ResponseContent != "" || entry.RequestBodyRef != "" || entry.ResponseBodyRef != "" || entry.InputTokens != 3 || entry.OutputTokens != 7 || entry.Cost != 0 {
+	requestLog, responseLog := readMediaLog(t, entry)
+	if requestLog.Parameters["prompt"] != "private-prompt" || requestLog.Parameters["complexity"] != "low" || requestLog.Endpoint != "/v1/images/generations" {
+		t.Fatalf("unexpected image request summary: %+v", requestLog)
+	}
+	if responseLog.ImageCount != 1 || responseLog.PartialImages != 1 || responseLog.RequestID != "req-media-test" || strings.Contains(entry.ResponseContent, "private-preview") || entry.InputTokens != 3 || entry.OutputTokens != 7 || entry.Cost != 0 {
 		t.Fatalf("unexpected media log bodies or usage: %+v", entry)
+	}
+	if reader, _, err := op.RelayLogBodyOpen(ctx, entry.ID, "request"); !errors.Is(err, op.ErrRelayLogBodyNotFound) {
+		if reader != nil {
+			reader.Close()
+		}
+		t.Fatalf("summary served as an original request body: %v", err)
 	}
 	if len(entry.Attempts) != 2 || entry.Attempts[0].ChannelGrantID != grants[0].ID || entry.Attempts[1].ChannelGrantID != grants[1].ID {
 		t.Fatalf("unexpected media attempts: %+v", entry.Attempts)
@@ -257,7 +268,24 @@ func TestResponsesStreamsImageToolPreviewWithoutCapturingBodies(t *testing.T) {
 		t.Fatalf("missing or misordered preview, HTTP %d: %s", response.Code, result)
 	}
 	entry := lastRelayLog(t, ctx)
-	if entry.RequestContent != "" || entry.ResponseContent != "" || entry.RequestBodyRef != "" || entry.ResponseBodyRef != "" {
-		t.Fatalf("media bodies recorded by Responses: %+v", entry)
+	requestLog, responseLog := readMediaLog(t, entry)
+	if requestLog.Parameters["tool"] != "image_generation" || requestLog.Parameters["input"] != "private-prompt" || responseLog.PartialImages != 1 || strings.Contains(entry.ResponseContent, "private-preview") {
+		t.Fatalf("unexpected Responses media summary: %+v", entry)
 	}
+}
+
+func readMediaLog(t *testing.T, entry dbmodel.RelayLog) (mediaLogRequest, mediaLogResponse) {
+	t.Helper()
+	if !entry.MediaBodySummary || entry.RequestBodyRef != "" || entry.ResponseBodyRef != "" {
+		t.Fatalf("expected summary with no original storage references: %+v", entry)
+	}
+	var request mediaLogRequest
+	var response mediaLogResponse
+	if err := json.Unmarshal([]byte(entry.RequestContent), &request); err != nil {
+		t.Fatalf("decode request summary: %v", err)
+	}
+	if err := json.Unmarshal([]byte(entry.ResponseContent), &response); err != nil {
+		t.Fatalf("decode response summary: %v", err)
+	}
+	return request, response
 }

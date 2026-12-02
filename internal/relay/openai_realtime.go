@@ -68,6 +68,10 @@ func forwardOpenAIRealtime(c *gin.Context, group dbmodel.Group, requestModel str
 	endRelayActivity := activity.BeginRelayRequest()
 	defer endRelayActivity()
 	metrics := newRelayMetrics(apiKeyID, requestModel, nil, true)
+	metrics.setMediaRequest(c.Request, "websocket")
+	if intent := mediaIdentifier(c.Query("intent")); intent != "" {
+		metrics.mediaRequest.Parameters = map[string]any{"intent": intent}
+	}
 	metrics.RecordExecutionTrace("media_request: endpoint=realtime transport=websocket")
 	var resultErr error
 	defer func() { metrics.Save(context.WithoutCancel(ctx), resultErr == nil, resultErr, iter.Attempts()) }()
@@ -76,8 +80,12 @@ func forwardOpenAIRealtime(c *gin.Context, group dbmodel.Group, requestModel str
 	var retryAfter string
 	for ok && ctx.Err() == nil {
 		metrics.ActualModel = iter.Item().ModelName
+		metrics.mediaResponse = mediaLogResponse{}
 		span := iter.StartAttempt(candidate.channel.ID, candidate.key.ID, candidate.channel.Name)
 		upstream, response, err := dialOpenAIRealtime(ctx, c, candidate, metrics.ActualModel)
+		if response != nil {
+			metrics.setMediaResponseHeaders(response)
+		}
 		if err == nil {
 			updateMediaKeyStatus(candidate, http.StatusSwitchingProtocols)
 			resultErr = relayOpenAIRealtime(c, upstream, candidate, iter, span, metrics)
@@ -144,7 +152,11 @@ func relayOpenAIRealtime(c *gin.Context, upstream *websocket.Conn, candidate med
 	client.SetReadLimit(maxRealtimeFrameBytes)
 	upstream.SetReadLimit(maxRealtimeFrameBytes)
 	var usage mediaUsage
-	result := proxyWebsocketFrames(c.Request.Context(), client, upstream, candidate.channel.GetResponsesWebsocketMaxLifetime(), nil, func(messageType int, payload []byte) {
+	result := proxyWebsocketFrames(c.Request.Context(), client, upstream, candidate.channel.GetResponsesWebsocketMaxLifetime(), func(_ int, payload []byte) ([]byte, error) {
+		metrics.mediaRequest.Frames++
+		metrics.mediaRequest.ContentBytes += int64(len(payload))
+		return payload, nil
+	}, func(messageType int, payload []byte) {
 		now := time.Now()
 		metrics.RecordUpstreamEvent(now)
 		metrics.RecordClientChunk(now, payload)
@@ -167,8 +179,9 @@ func relayOpenAIRealtime(c *gin.Context, upstream *websocket.Conn, candidate med
 
 func observeRealtimeEvent(metrics *RelayMetrics, usage *mediaUsage, payload []byte) {
 	var event struct {
-		Type     string `json:"type"`
-		Response struct {
+		Type       string `json:"type"`
+		Transcript string `json:"transcript"`
+		Response   struct {
 			Usage mediaUsage `json:"usage"`
 		} `json:"response"`
 	}
@@ -176,9 +189,20 @@ func observeRealtimeEvent(metrics *RelayMetrics, usage *mediaUsage, payload []by
 		return
 	}
 	metrics.RecordUpstreamEventType(event.Type)
-	if event.Type == "response.done" {
+	switch event.Type {
+	case "response.done":
 		metrics.MarkTerminalSeen()
 		usage.add(event.Response.Usage)
+		metrics.mediaResponse.CompletedTurns++
+	case "response.output_audio.delta", "response.audio.delta":
+		metrics.mediaResponse.AudioOutput = true
+	case "response.output_audio_transcript.done", "response.audio.transcript.done":
+		if event.Transcript != "" && metrics.mediaResponse.Transcript != "" {
+			event.Transcript = "\n" + event.Transcript
+		}
+		metrics.mediaResponse.appendTranscript(event.Transcript)
+	case "error":
+		metrics.observeMediaJSON(payload)
 	}
 }
 

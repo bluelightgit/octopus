@@ -145,7 +145,8 @@ func TestOpenAIRealtimeAuthenticatesRoutesAndProxiesAudio(t *testing.T) {
 	if calls.Load() != 2 || len(entry.Attempts) != 2 || entry.Attempts[0].ChannelGrantID != grants[0].ID || entry.Attempts[1].ChannelGrantID != grants[1].ID || entry.Error != "" {
 		t.Fatalf("unexpected Realtime attempts: calls=%d log=%+v", calls.Load(), entry)
 	}
-	if entry.ActualModelName != "voice-upstream" || entry.RequestContent != "" || entry.ResponseContent != "" || entry.InputTokens != 6 || entry.OutputTokens != 14 || entry.Cost != 0 {
+	requestLog, responseLog := readMediaLog(t, entry)
+	if entry.ActualModelName != "voice-upstream" || requestLog.Transport != "websocket" || requestLog.Frames != 2 || !responseLog.AudioOutput || responseLog.CompletedTurns != 2 || strings.Contains(entry.RequestContent, "private-input") || strings.Contains(entry.ResponseContent, "private-output") || entry.InputTokens != 6 || entry.OutputTokens != 14 || entry.Cost != 0 {
 		t.Fatalf("unexpected Realtime usage or body captures: %+v", entry)
 	}
 }
@@ -230,7 +231,8 @@ func TestResponsesWebsocketChecksMediaQuotaOnLaterFrames(t *testing.T) {
 		}
 	}
 	entry := waitForLatestRelayLog(t, ctx)
-	if frames.Load() != 2 || entry.RequestContent != "" || entry.ResponseContent != "" || len(entry.Attempts) != 1 || entry.Attempts[0].Status != dbmodel.AttemptSuccess {
+	requestLog, responseLog := readMediaLog(t, entry)
+	if frames.Load() != 2 || requestLog.Parameters["tool"] != "image_generation" || responseLog.PartialImages != 1 || strings.Contains(entry.ResponseContent, "private") || len(entry.Attempts) != 1 || entry.Attempts[0].Status != dbmodel.AttemptSuccess {
 		t.Fatalf("unexpected quota or media body handling: forwarded=%d log=%+v", frames.Load(), entry)
 	}
 }

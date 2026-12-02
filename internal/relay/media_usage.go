@@ -25,6 +25,7 @@ func (usage mediaUsage) record(metrics *RelayMetrics) {
 		metrics.RecordExecutionTrace("media_usage: unavailable")
 		return
 	}
+	metrics.mediaResponse.Usage = &usage
 	metrics.Stats.InputToken = usage.InputTokens
 	metrics.Stats.OutputToken = usage.OutputTokens
 	metrics.RecordExecutionTrace(fmt.Sprintf("media_usage: input_tokens=%d output_tokens=%d total_tokens=%d seconds=%.3f", usage.InputTokens, usage.OutputTokens, usage.TotalTokens, usage.Seconds))

@@ -354,7 +354,9 @@ Groups aggregate multiple channels into a unified external model name.
 | OpenAI Responses | `POST /v1/responses` | `image_generation` tool with optional SSE previews |
 | OpenAI Realtime WebSocket | `GET /v1/realtime?model=<group name>` | Server-to-server WebSocket with Bearer authentication |
 
-Media limits are counted per Octopus key and UTC day. A Realtime handshake uses one request from that limit, and all subsequent frames use the same model and key. Keys with a Max Cost require a positive daily media limit. Logs retain available usage metadata and omit media bodies. Refer to OpenAI project billing for media costs.
+Media limits are counted per Octopus key and UTC day. A Realtime handshake uses one request from that limit, and all subsequent frames use the same model and key. Keys with a Max Cost require a positive daily media limit. Refer to OpenAI project billing for media costs.
+
+Media logs show copyable request and response summaries with the model, endpoint parameters, available image counts and streaming events, file sizes, and usage. Prompt and transcript previews have a length limit. Logs omit image and audio files, base64 data, and download URLs from image responses.
 
 ---
 

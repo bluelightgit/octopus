@@ -111,6 +111,10 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	}
 
 	metrics := newRelayMetrics(apiKeyID, requestModel, internalRequest, usesMedia)
+	if usesMedia {
+		metrics.setMediaRequest(c.Request, "http")
+		metrics.summarizeMediaLLMRequest(internalRequest)
+	}
 	metrics.RecordExecutionTrace(fmt.Sprintf("request: raw_api=%s stream=%t raw_only=%t protocol_plan=%s", internalRequest.RawAPIFormat, internalRequest.Stream != nil && *internalRequest.Stream, internalRequest.RawOnly, protocolRoutePlanSummary(protocolPlan)))
 	if responsesStateful != nil {
 		metrics.RecordExecutionTrace(fmt.Sprintf("responses_stateful: mode=%s continuation=%t pinned=%t reason=%s", responsesStateful.Mode, responsesStateful.HasContinuationState, responsesStateful.HasPinnedRoute(), responsesStateful.ProtectionReason()))
@@ -848,6 +852,9 @@ func inspectResponsesEvent(data string) responsesEventProgress {
 // forward 转发请求到上游服务
 func (ra *relayAttempt) forward() (int, error) {
 	ctx := ra.c.Request.Context()
+	if ra.metrics != nil && ra.metrics.skipBodyCapture.Load() {
+		ra.metrics.mediaResponse = mediaLogResponse{}
+	}
 	var cancel context.CancelFunc
 	if !ra.isStreamRequest() && relayNonStreamTimeout > 0 {
 		ctx, cancel = context.WithTimeout(ctx, relayNonStreamTimeout)
@@ -899,6 +906,9 @@ func (ra *relayAttempt) forward() (int, error) {
 		return 0, fmt.Errorf("failed to send request: %w", err)
 	}
 	defer response.Body.Close()
+	if ra.metrics != nil && ra.metrics.skipBodyCapture.Load() {
+		ra.metrics.setMediaResponseHeaders(response)
+	}
 
 	// 处理响应（包含非 2xx 错误透传/转换）
 	if ra.internalRequest.Stream != nil && *ra.internalRequest.Stream {
@@ -1068,6 +1078,9 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 		}
 		if rawData != "" {
 			ra.tapStreamForMetrics(ctx, rawData)
+			if ra.metrics != nil && ra.metrics.skipBodyCapture.Load() {
+				ra.metrics.observeMediaJSON([]byte(rawData))
+			}
 		}
 		writeChunk(chunk)
 	}

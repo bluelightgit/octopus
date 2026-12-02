@@ -132,11 +132,14 @@ function RelayBodyActions({
 
         setIsBusy(true);
         try {
-            const response = await fetchRelayLogBody(log.id, kind);
-            const text = await response.text();
+            let text = content;
+            if (!log.media_body_summary) {
+                const response = await fetchRelayLogBody(log.id, kind);
+                text = await response.text();
+            }
             await copyToClipboard(text);
             setCopied(true);
-            toast.success(t('copyBodySuccess'));
+            toast.success(t(log.media_body_summary ? 'copyMediaSummarySuccess' : 'copyBodySuccess'));
             window.setTimeout(() => setCopied(false), 2000);
         } catch (error) {
             toast.error(t('bodyOperationFailed'), {
@@ -187,22 +190,24 @@ function RelayBodyActions({
                 type="button"
                 onClick={handleCopy}
                 disabled={isBusy || !available}
-                aria-label={t('copyBody')}
-                title={t('copyBody')}
+                aria-label={t(log.media_body_summary ? 'copyMediaSummary' : 'copyBody')}
+                title={t(log.media_body_summary ? 'copyMediaSummary' : 'copyBody')}
                 className={buttonClass}
             >
                 {isBusy ? <Loader2 className="size-3.5 animate-spin" /> : copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
             </button>
-            <button
-                type="button"
-                onClick={handleDownload}
-                disabled={isBusy || !available}
-                aria-label={t('downloadBody')}
-                title={t('downloadBody')}
-                className={buttonClass}
-            >
-                {isBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
-            </button>
+            {!log.media_body_summary && (
+                <button
+                    type="button"
+                    onClick={handleDownload}
+                    disabled={isBusy || !available}
+                    aria-label={t('downloadBody')}
+                    title={t('downloadBody')}
+                    className={buttonClass}
+                >
+                    {isBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
+                </button>
+            )}
         </div>
     );
 }
@@ -634,7 +639,7 @@ export function LogCard({ log }: { log: RelayLog }) {
                                         <div className="flex flex-col rounded-2xl border border-border bg-muted/30 overflow-hidden min-h-0">
                                             <div className="flex items-center gap-2 px-3 md:px-4 py-2.5 md:py-3 border-b border-border bg-muted/50 shrink-0">
                                                 <Send className="size-4 text-green-500" />
-                                                <span className="text-sm font-medium text-card-foreground">{t('requestContent')}</span>
+                                                <span className="text-sm font-medium text-card-foreground">{t(log.media_body_summary ? 'mediaRequestSummary' : 'requestContent')}</span>
                                                 <div className="ml-auto flex items-center gap-1">
                                                     {(log.request_content_truncated || log.request_body_ref) && (
                                                         <Badge variant="outline" className="text-[10px] text-amber-600 dark:text-amber-400">
@@ -663,7 +668,7 @@ export function LogCard({ log }: { log: RelayLog }) {
                                         <div className="flex flex-col rounded-2xl border border-border bg-muted/30 overflow-hidden min-h-0">
                                             <div className="flex items-center gap-2 px-3 md:px-4 py-2.5 md:py-3 border-b border-border bg-muted/50 shrink-0">
                                                 <MessageSquare className="size-4 text-purple-500" />
-                                                <span className="text-sm font-medium text-card-foreground">{t('responseContent')}</span>
+                                                <span className="text-sm font-medium text-card-foreground">{t(log.media_body_summary ? 'mediaResponseSummary' : 'responseContent')}</span>
                                                 <div className="ml-auto flex items-center gap-1">
                                                     {(log.response_content_truncated || log.response_body_ref) && (
                                                         <Badge variant="outline" className="text-[10px] text-amber-600 dark:text-amber-400">

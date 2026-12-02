@@ -50,6 +50,7 @@ export interface RelayLog {
     cost: number;                // 消耗费用
     request_content: string;     // 请求内容
     response_content: string;    // 响应内容
+    media_body_summary?: boolean;
     request_content_truncated?: boolean;
     response_content_truncated?: boolean;
     request_body_ref?: string;

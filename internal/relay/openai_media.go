@@ -90,6 +90,8 @@ func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmo
 		return
 	}
 	metrics := newRelayMetrics(apiKeyID, body.model, nil, true)
+	metrics.setMediaRequest(c.Request, "http")
+	body.summarize(&metrics.mediaRequest)
 	metrics.RecordExecutionTrace(fmt.Sprintf("media_request: endpoint=%s content_length=%d", endpoint.path, c.Request.ContentLength))
 	var lastErr error
 	var lastRejection *http.Response
@@ -98,6 +100,7 @@ func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmo
 
 	for ok {
 		metrics.ActualModel = iter.Item().ModelName
+		metrics.mediaResponse = mediaLogResponse{}
 		span := iter.StartAttempt(candidate.channel.ID, candidate.key.ID, candidate.channel.Name)
 		upstream, err := sendOpenAIMedia(ctx, c.Request.Header, endpoint, candidate, body, metrics.ActualModel)
 		if err != nil {
@@ -112,6 +115,7 @@ func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmo
 			return
 		}
 		status := upstream.StatusCode
+		metrics.setMediaResponseHeaders(upstream)
 		if mediaRejectedBeforeProcessing(status) {
 			lastErr = mediaUpstreamStatusError(status)
 			lastRejection = upstream
@@ -126,7 +130,7 @@ func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmo
 		} else {
 			lastErr = nil
 		}
-		if copyMediaResponse(c, upstream, metrics) != nil && lastErr == nil {
+		if copyMediaResponse(c, upstream, metrics, endpoint.transcription) != nil && lastErr == nil {
 			lastErr = errors.New("media response stream interrupted")
 		}
 		_ = upstream.Body.Close()
@@ -134,7 +138,9 @@ func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmo
 		return
 	}
 	writeMediaHeaders(c, lastRejection)
-	_, _ = c.Writer.Write(rejectionBody)
+	metrics.observeMediaJSON(rejectionBody)
+	n, _ := c.Writer.Write(rejectionBody)
+	metrics.mediaResponse.Bytes = int64(n)
 }
 
 func mediaRejectedBeforeProcessing(status int) bool {
@@ -215,20 +221,57 @@ func writeMediaHeaders(c *gin.Context, upstream *http.Response) bool {
 	return stream
 }
 
-func copyMediaResponse(c *gin.Context, upstream *http.Response, metrics *RelayMetrics) error {
+func copyMediaResponse(c *gin.Context, upstream *http.Response, metrics *RelayMetrics, transcription bool) error {
 	stream := writeMediaHeaders(c, upstream)
 	var dst io.Writer = c.Writer
 	if stream {
 		c.Writer.Flush()
 		dst = mediaFlushWriter{writer: c.Writer, metrics: metrics}
 	}
+	var preview mediaJSONPreview
+	sse := mediaSSEPreview{onEvent: metrics.mediaResponse.observeJSON}
+	var transcript []byte
 	var tail mediaUsageTail
-	bytesWritten, err := io.Copy(dst, io.TeeReader(upstream.Body, &tail))
+	contentType := metrics.mediaResponse.ContentType
+	plainTranscript := transcription && (contentType == "text/plain" || contentType == "text/vtt" || contentType == "application/x-subrip")
+	observer := mediaLogObserver(func(chunk []byte) {
+		_, _ = tail.Write(chunk)
+		switch {
+		case stream:
+			sse.write(chunk)
+		case plainTranscript:
+			remaining := maxMediaLogText + 1 - len(transcript)
+			transcript = append(transcript, chunk[:min(remaining, len(chunk))]...)
+		case contentType == "application/json" || strings.HasSuffix(contentType, "+json") || contentType == "":
+			preview.write(chunk)
+		}
+	})
+	bytesWritten, err := io.Copy(dst, io.TeeReader(upstream.Body, observer))
+	metrics.mediaResponse.Bytes = bytesWritten
+	switch {
+	case stream:
+		sse.finish()
+	case plainTranscript && upstream.StatusCode >= 200 && upstream.StatusCode < 300:
+		metrics.mediaResponse.Transcript = mediaTextPreview(string(transcript))
+	default:
+		metrics.mediaResponse.observeJSON(preview.result())
+	}
 	if upstream.StatusCode >= 200 && upstream.StatusCode < 300 {
-		tail.usage().record(metrics)
+		if metrics.mediaResponse.Usage != nil {
+			metrics.mediaResponse.Usage.record(metrics)
+		} else {
+			tail.usage().record(metrics)
+		}
 	}
 	metrics.RecordExecutionTrace(fmt.Sprintf("media_response: status=%d bytes=%d stream=%t request_id=%s", upstream.StatusCode, bytesWritten, stream, upstream.Header.Get("X-Request-Id")))
 	return err
+}
+
+type mediaLogObserver func([]byte)
+
+func (observer mediaLogObserver) Write(chunk []byte) (int, error) {
+	observer(chunk)
+	return len(chunk), nil
 }
 
 type mediaFlushWriter struct {

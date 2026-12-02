@@ -83,8 +83,14 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	}
 	usesImageTool := err == nil && responsesRequestUsesImageTool(firstPayload)
 	metrics := newRelayMetrics(apiKeyID, requestModel, internalRequest, usesImageTool)
+	metrics.setMediaRequest(c.Request, "websocket")
+	if usesImageTool {
+		metrics.summarizeMediaLLMRequest(internalRequest)
+	}
 	if len(firstPayload) > 0 {
 		metrics.SetClientRequestBody(firstPayload)
+		metrics.mediaRequest.Frames++
+		metrics.mediaRequest.ContentBytes += int64(len(firstPayload))
 	}
 	metrics.RecordExecutionTrace("ws_accept: endpoint=/v1/responses transport=websocket")
 
@@ -162,6 +168,8 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	defer session.upstreamConn.Close()
 	metrics.ActualModel = session.upstreamModel
 	session.prepareClientFrame = func(messageType int, payload []byte) ([]byte, error) {
+		metrics.mediaRequest.Frames++
+		metrics.mediaRequest.ContentBytes += int64(len(payload))
 		if messageType != websocket.TextMessage || detectResponsesWebsocketEventType(payload) != "response.create" {
 			return payload, nil
 		}
@@ -169,6 +177,10 @@ func HandleResponsesWebsocket(c *gin.Context) {
 			if err := validateMedia(); err != nil {
 				return nil, err
 			}
+			metrics.summarizeMediaLLMRequest(&transformerModel.InternalLLMRequest{
+				RawAPIFormat: transformerModel.APIFormatOpenAIResponse,
+				RawRequest:   payload,
+			})
 		}
 		return rewriteResponsesWebsocketCreatePayload(payload, session.upstreamModel), nil
 	}
@@ -413,6 +425,9 @@ func establishResponsesWebsocketSessionWithDialer(ctx context.Context, c *gin.Co
 		metrics.RecordExecutionTrace(fmt.Sprintf("ws_connect_attempt: channel=%s upstream_model=%s base_url=%s key_id=%d", channel.Name, item.ModelName, normalizeAffinityBaseURL(selectedBaseURL), usedKey.ID))
 
 		upstreamConn, response, err := dialer.DialContext(ctx, upstreamURL, headers)
+		if response != nil && metrics != nil {
+			metrics.setMediaResponseHeaders(response)
+		}
 		if err != nil {
 			statusCode := 0
 			message := err.Error()
@@ -474,6 +489,9 @@ func proxyResponsesWebsocket(clientConn *websocket.Conn, session *responsesWebso
 			eventType := detectResponsesWebsocketEventType(payload)
 			if strings.HasPrefix(eventType, "response.image_generation_call.") {
 				metrics.skipBodyCapture.Store(true)
+			}
+			if metrics.skipBodyCapture.Load() {
+				metrics.observeMediaJSON(payload)
 			}
 			metrics.RecordUpstreamEventType(eventType)
 			if session.responsesStateful != nil {

@@ -149,4 +149,12 @@ func TestOpenAIMediaRoutesAuthenticateAndForwardMultipart(t *testing.T) {
 	if response := call("/v1/audio/transcriptions", apiKey.APIKey); response.Code != http.StatusTooManyRequests || upstreamCalls.Load() != 1 {
 		t.Fatalf("quota status=%d, provider calls=%d", response.Code, upstreamCalls.Load())
 	}
+	entries, err := op.RelayLogList(ctx, nil, nil, 1, 5)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("missing transcription relay entry: %v", err)
+	}
+	entry := entries[0]
+	if !entry.MediaBodySummary || !strings.Contains(entry.RequestContent, `"file_count":1`) || strings.Contains(entry.RequestContent, "test.wav") || !strings.Contains(entry.ResponseContent, `"transcript_preview":"hello transcription"`) || !strings.Contains(entry.ResponseContent, `"seconds":2.5`) {
+		t.Fatalf("unexpected transcription log: %+v", entry)
+	}
 }

@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -57,6 +58,8 @@ type RelayMetrics struct {
 	requestBodyCapture  *body.Capture
 	responseBodyCapture *body.Capture
 	skipBodyCapture     atomic.Bool
+	mediaRequest        mediaLogRequest
+	mediaResponse       mediaLogResponse
 
 	// 统计指标
 	ActualModel string
@@ -128,6 +131,9 @@ func (m *RelayMetrics) RecordUpstreamEventType(eventType string) {
 }
 
 func normalizeUpstreamEventType(eventType string) string {
+	if len(eventType) > 128 {
+		return ""
+	}
 	return strings.TrimSpace(eventType)
 }
 
@@ -166,6 +172,7 @@ func (m *RelayMetrics) RecordClientChunk(t time.Time, chunk []byte) {
 		return
 	}
 	m.ClientChunkCount++
+	m.mediaResponse.Bytes += int64(len(chunk))
 	if m.ClientFirstWriteTime.IsZero() {
 		m.ClientFirstWriteTime = t
 	}
@@ -199,7 +206,12 @@ func (m *RelayMetrics) SetClientRequestBody(body []byte) {
 }
 
 func (m *RelayMetrics) SetClientResponseBody(body []byte) {
-	if m == nil || m.skipBodyCapture.Load() {
+	if m == nil {
+		return
+	}
+	if m.skipBodyCapture.Load() {
+		m.mediaResponse.Bytes = int64(len(body))
+		m.observeMediaJSON(body)
 		return
 	}
 	if m.responseBodyCapture != nil {
@@ -314,7 +326,7 @@ func (m *RelayMetrics) Save(ctx context.Context, success bool, err error, attemp
 		m.Stats.InputCost, m.Stats.OutputCost, m.Stats.InputCost+m.Stats.OutputCost,
 		len(attempts))
 
-	m.saveLog(ctx, err, duration, attempts, channelID, channelName)
+	m.saveLog(ctx, success, err, duration, attempts, channelID, channelName)
 }
 
 func finalChannel(attempts []model.ChannelAttempt) (int, string) {
@@ -333,7 +345,7 @@ func finalChannel(attempts []model.ChannelAttempt) (int, string) {
 	return lastID, lastName
 }
 
-func (m *RelayMetrics) saveLog(ctx context.Context, err error, duration time.Duration, attempts []model.ChannelAttempt, channelID int, channelName string) {
+func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, duration time.Duration, attempts []model.ChannelAttempt, channelID int, channelName string) {
 	actualModel := m.ActualModel
 	if actualModel == "" {
 		actualModel = m.RequestModel
@@ -396,6 +408,7 @@ func (m *RelayMetrics) saveLog(ctx context.Context, err error, duration time.Dur
 		m.responseBodyCapture.Discard()
 		m.requestBodyCapture = nil
 		m.responseBodyCapture = nil
+		m.saveMediaSummary(&relayLog, success, actualModel)
 	}
 
 	// 请求内容（优先 client 原始内容）。大 body 的完整内容由 capture
@@ -434,4 +447,26 @@ func (m *RelayMetrics) saveLog(ctx context.Context, err error, duration time.Dur
 	if logErr := op.RelayLogAdd(ctx, relayLog); logErr != nil {
 		log.Warnf("failed to save relay log: %v", logErr)
 	}
+}
+
+func (m *RelayMetrics) saveMediaSummary(relayLog *model.RelayLog, success bool, actualModel string) {
+	m.mediaResponse.Model = actualModel
+	m.mediaResponse.Outcome = "failed"
+	if success {
+		m.mediaResponse.Outcome = "success"
+	}
+	if m.mediaResponse.Usage == nil && (m.Stats.InputToken != 0 || m.Stats.OutputToken != 0) {
+		m.mediaResponse.Usage = &mediaUsage{InputTokens: m.Stats.InputToken, OutputTokens: m.Stats.OutputToken, TotalTokens: m.Stats.InputToken + m.Stats.OutputToken}
+	}
+	if m.mediaRequest.Transport == "websocket" {
+		m.mediaResponse.Frames = m.ClientChunkCount
+	}
+	request, requestErr := json.Marshal(m.mediaRequest)
+	response, responseErr := json.Marshal(m.mediaResponse)
+	if requestErr != nil || responseErr != nil {
+		log.Warnf("could not serialize relay media summary: request=%v response=%v", requestErr, responseErr)
+		return
+	}
+	relayLog.MediaBodySummary = true
+	relayLog.RequestContent, relayLog.ResponseContent = string(request), string(response)
 }

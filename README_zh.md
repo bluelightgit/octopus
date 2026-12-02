@@ -355,7 +355,9 @@ SQLite 模式默认启用低负载后台维护。它会先按日志保留周期�
 | OpenAI Responses | `POST /v1/responses` | 通过 `image_generation` 工具生图，支持 SSE 预览 |
 | OpenAI Realtime WebSocket | `GET /v1/realtime?model=<分组名称>` | 服务端 Bearer 鉴权，连接建立后双向转发 WebSocket 帧 |
 
-媒体限额按 UTC 日期和 Octopus Key 计数。一次 Realtime 握手占用一个请求额度，后续帧沿用已连接的模型和 Key。使用金额上限的 Key 需要设置正数的媒体日限额。OpenAI 返回的用量会尽量记录在调用日志中，图片、音频和其他媒体正文跳过日志留存。当前媒体用量以次数限制，费用以 OpenAI 平台账单为准。
+媒体限额按 UTC 日期和 Octopus Key 计数。一次 Realtime 握手占用一个请求额度，后续帧沿用已连接的模型和 Key。使用金额上限的 Key 需要设置正数的媒体日限额。当前媒体用量以次数限制，费用以 OpenAI 平台账单为准。
+
+媒体调用的日志详情提供可复制的请求和响应摘要。摘要包含模型、接口参数、已知的图片数量和流式事件、文件大小、可用用量等。提示词和转写内容按长度留存预览。图片和音频文件、Base64 数据以及图片响应中的下载链接跳过日志留存。
 
 ---
 
