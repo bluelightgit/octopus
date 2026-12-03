@@ -1,13 +1,28 @@
 package model
 
+import (
+	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
+)
+
+// StatsCost stores a binary64 amount and selects a matching PostgreSQL column.
+type StatsCost float64
+
+func (StatsCost) GormDBDataType(db *gorm.DB, _ *schema.Field) string {
+	if db.Dialector.Name() == "postgres" {
+		return "double precision"
+	}
+	return "real"
+}
+
 type StatsMetrics struct {
-	InputToken     int64   `json:"input_token" gorm:"bigint"`
-	OutputToken    int64   `json:"output_token" gorm:"bigint"`
-	InputCost      float64 `json:"input_cost" gorm:"type:real"`
-	OutputCost     float64 `json:"output_cost" gorm:"type:real"`
-	WaitTime       int64   `json:"wait_time" gorm:"bigint"`
-	RequestSuccess int64   `json:"request_success" gorm:"bigint"`
-	RequestFailed  int64   `json:"request_failed" gorm:"bigint"`
+	InputToken     int64     `json:"input_token" gorm:"bigint"`
+	OutputToken    int64     `json:"output_token" gorm:"bigint"`
+	InputCost      StatsCost `json:"input_cost"`
+	OutputCost     StatsCost `json:"output_cost"`
+	WaitTime       int64     `json:"wait_time" gorm:"bigint"`
+	RequestSuccess int64     `json:"request_success" gorm:"bigint"`
+	RequestFailed  int64     `json:"request_failed" gorm:"bigint"`
 }
 
 type StatsTotal struct {
@@ -16,7 +31,7 @@ type StatsTotal struct {
 }
 
 type StatsHourly struct {
-	Hour int    `json:"hour" gorm:"primaryKey"`
+	Hour int    `json:"hour" gorm:"primaryKey;autoIncrement:false"`
 	Date string `json:"date" gorm:"not null"` // 记录最后更新日期，格式：20060102
 	StatsMetrics
 }
@@ -41,6 +56,10 @@ type StatsChannel struct {
 type StatsAPIKey struct {
 	APIKeyID int `json:"api_key_id" gorm:"primaryKey"`
 	StatsMetrics
+}
+
+func (s StatsMetrics) TotalCost() float64 {
+	return float64(s.InputCost + s.OutputCost)
 }
 
 // Add aggregates another StatsMetrics into the current one.

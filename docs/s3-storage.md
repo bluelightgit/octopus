@@ -46,7 +46,7 @@ Octopus 默认使用本地文件仓库。将以下字段合并到 `data/config.j
 
 ## 免挂载本地持久卷
 
-将 `OCTOPUS_DATABASE_TYPE` 设为 `postgres` 或 `mysql`，通过 `OCTOPUS_DATABASE_PATH` 注入该数据库的 DSN。配置可由环境变量或只读配置文件提供。已有 SQLite 中的渠道、分组、设置和日志等可以通过逻辑备份迁到目标数据库。管理员账号由目标实例初始化。容器部署可通过替换镜像升级。
+将 `OCTOPUS_DATABASE_TYPE` 设为 `postgres` 或 `mysql`，通过 `OCTOPUS_DATABASE_PATH` 注入该数据库的 DSN。配置可由环境变量或只读配置文件提供。已有 SQLite 数据可通过逻辑备份迁到目标数据库。迁往 PostgreSQL 的操作见 [PostgreSQL 迁移指南](postgres-migration.md)。容器部署可通过替换镜像升级。
 
 ## 接入测试
 

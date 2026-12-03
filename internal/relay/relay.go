@@ -416,7 +416,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 	if fwdErr == nil {
 		// ====== 成功 ======
 		ra.collectResponse()
-		costDelta := ra.metrics.Stats.InputCost + ra.metrics.Stats.OutputCost
+		costDelta := ra.metrics.Stats.TotalCost()
 		op.ChannelKeyUpdate(ra.usedKey, costDelta)
 
 		span.End(dbmodel.AttemptSuccess, statusCode, "")

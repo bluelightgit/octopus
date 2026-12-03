@@ -10,14 +10,15 @@ type DBDump struct {
 	IncludeLogs  bool      `json:"include_logs"`
 	IncludeStats bool      `json:"include_stats"`
 
-	Channels      []Channel      `json:"channels,omitempty"`
-	ChannelKeys   []ChannelKey   `json:"channel_keys,omitempty"`
-	ChannelGrants []ChannelGrant `json:"channel_grants,omitempty"`
-	Groups        []Group        `json:"groups,omitempty"`
-	GroupItems    []GroupItem    `json:"group_items,omitempty"`
-	LLMInfos      []LLMInfo      `json:"llm_infos,omitempty"`
-	APIKeys       []APIKey       `json:"api_keys,omitempty"`
-	Settings      []Setting      `json:"settings,omitempty"`
+	Channels          []Channel          `json:"channels,omitempty"`
+	ChannelKeys       []ChannelKey       `json:"channel_keys,omitempty"`
+	ChannelGrants     []ChannelGrant     `json:"channel_grants,omitempty"`
+	Groups            []Group            `json:"groups,omitempty"`
+	GroupItems        []GroupItem        `json:"group_items,omitempty"`
+	LLMInfos          []LLMInfo          `json:"llm_infos,omitempty"`
+	APIKeys           []APIKey           `json:"api_keys,omitempty"`
+	APIKeyMediaUsages []APIKeyMediaUsage `json:"api_key_media_usages,omitempty"`
+	Settings          []Setting          `json:"settings,omitempty"`
 
 	StatsTotal   []StatsTotal   `json:"stats_total,omitempty"`
 	StatsDaily   []StatsDaily   `json:"stats_daily,omitempty"`

@@ -40,7 +40,7 @@ func InitDB(dbType, dsn string, debug bool) error {
 	case "postgres", "postgresql":
 		sqlitePath = ""
 		dbRead = nil
-		db, err = initPostgres(dsn, &gormConfig)
+		db, err = initPostgres(dsn, &gormConfig, true)
 	default:
 		return fmt.Errorf("unsupported database type: %s", dbType)
 	}
@@ -99,11 +99,21 @@ func InitDB(dbType, dsn string, debug bool) error {
 	if err := migrate.AfterAutoMigrate(db); err != nil {
 		return err
 	}
-	// Postgres: schema changes during migrations can invalidate cached prepared plans
-	// (e.g. "cached plan must not change result type"). Clear them.
-	if db.Dialector != nil && db.Dialector.Name() == "postgres" {
-		db.Exec("DEALLOCATE ALL")
-		db.Exec("DISCARD ALL")
+	if db.Dialector.Name() == "postgres" {
+		// Schema inspection during migration uses uncached statements. Give
+		// runtime queries a fresh pool with the normal statement cache.
+		if err := sqlDB.Close(); err != nil {
+			return err
+		}
+		db, err = initPostgres(dsn, &gormConfig, false)
+		if err != nil {
+			return err
+		}
+		sqlDB, err = db.DB()
+		if err != nil {
+			return err
+		}
+		configureDBPools(dbType, sqlDB, false)
 	}
 	return nil
 }
@@ -134,9 +144,9 @@ func initMySQL(dsn string, config *gorm.Config) (*gorm.DB, error) {
 	return gorm.Open(mysql.Open(dsn), config)
 }
 
-func initPostgres(dsn string, config *gorm.Config) (*gorm.DB, error) {
+func initPostgres(dsn string, config *gorm.Config, forMigration bool) (*gorm.DB, error) {
 	// DSN 格式: host=localhost user=postgres password=xxx dbname=octopus port=5432 sslmode=disable
-	return gorm.Open(postgres.Open(dsn), config)
+	return gorm.Open(postgres.New(postgres.Config{DSN: dsn, PreferSimpleProtocol: forMigration}), config)
 }
 
 func Close() error {

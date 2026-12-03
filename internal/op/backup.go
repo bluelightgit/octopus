@@ -44,6 +44,9 @@ func DBExportAll(ctx context.Context, includeLogs, includeStats bool) (*model.DB
 	if err := conn.Find(&d.APIKeys).Error; err != nil {
 		return nil, fmt.Errorf("export api_keys: %w", err)
 	}
+	if err := conn.Find(&d.APIKeyMediaUsages).Error; err != nil {
+		return nil, fmt.Errorf("export api_key_media_usages: %w", err)
+	}
 	if err := conn.Find(&d.Settings).Error; err != nil {
 		return nil, fmt.Errorf("export settings: %w", err)
 	}
@@ -93,13 +96,17 @@ func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImpo
 	res := &model.DBImportResult{RowsAffected: map[string]int64{}}
 
 	err := conn.Transaction(func(tx *gorm.DB) error {
+		sequenceTables, err := lockPostgresBackupSequences(tx, dump)
+		if err != nil {
+			return err
+		}
 		// base tables
-		if n, err := createDoNothing(tx, dump.Channels); err != nil {
+		if n, err := importChannels(tx, dump.Channels); err != nil {
 			return fmt.Errorf("import channels: %w", err)
 		} else {
 			res.RowsAffected["channels"] = n
 		}
-		if n, err := createDoNothing(tx, dump.ChannelKeys); err != nil {
+		if n, err := importChannelKeys(tx, dump.ChannelKeys); err != nil {
 			return fmt.Errorf("import channel_keys: %w", err)
 		} else {
 			res.RowsAffected["channel_keys"] = n
@@ -146,10 +153,15 @@ func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImpo
 		} else {
 			res.RowsAffected["llm_infos"] = n
 		}
-		if n, err := createDoNothing(tx, dump.APIKeys); err != nil {
+		if n, err := importAPIKeys(tx, dump.APIKeys); err != nil {
 			return fmt.Errorf("import api_keys: %w", err)
 		} else {
 			res.RowsAffected["api_keys"] = n
+		}
+		if n, err := createDoNothing(tx, dump.APIKeyMediaUsages); err != nil {
+			return fmt.Errorf("import api_key_media_usages: %w", err)
+		} else if len(dump.APIKeyMediaUsages) > 0 {
+			res.RowsAffected["api_key_media_usages"] = n
 		}
 		if n, err := createUpsertSettings(tx, dump.Settings); err != nil {
 			return fmt.Errorf("import settings: %w", err)
@@ -198,7 +210,7 @@ func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImpo
 			}
 		}
 
-		return nil
+		return advancePostgresBackupSequences(tx, sequenceTables)
 	})
 	if err != nil {
 		return nil, err
@@ -206,9 +218,9 @@ func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImpo
 	return res, nil
 }
 
-// batchSize 控制每次 INSERT 的最大行数。
-// 单行字段数较多（如 stats_hourly 含 9 个字段），若一次插入过多行会超过数据库绑定参数上限（SQLite/PostgreSQL 为 65535），按行数分批写入可规避该限制。
-const batchSize = 2000
+// Log rows have more than 32 columns. Smaller batches also fit older SQLite
+// builds with a lower bound-parameter limit than PostgreSQL.
+const batchSize = 500
 
 func createDoNothing[T any](tx *gorm.DB, rows []T) (int64, error) {
 	if len(rows) == 0 {

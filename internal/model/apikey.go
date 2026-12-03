@@ -12,7 +12,7 @@ type APIKey struct {
 }
 
 type APIKeyMediaUsage struct {
-	APIKeyID int    `gorm:"primaryKey;autoIncrement:false"`
-	Day      string `gorm:"size:10;primaryKey"`
-	Requests int    `gorm:"not null;default:0"`
+	APIKeyID int    `json:"api_key_id" gorm:"primaryKey;autoIncrement:false"`
+	Day      string `json:"day" gorm:"size:10;primaryKey"`
+	Requests int    `json:"requests" gorm:"not null;default:0"`
 }

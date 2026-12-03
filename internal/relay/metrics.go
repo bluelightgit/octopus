@@ -282,13 +282,13 @@ func (m *RelayMetrics) SetInternalResponse(resp *transformerModel.InternalLLMRes
 		usage.PromptTokensDetails = &transformerModel.PromptTokensDetails{CachedTokens: 0}
 	}
 	if usage.AnthropicUsage {
-		m.Stats.InputCost = (float64(usage.PromptTokensDetails.CachedTokens)*modelPrice.CacheRead +
+		m.Stats.InputCost = model.StatsCost((float64(usage.PromptTokensDetails.CachedTokens)*modelPrice.CacheRead +
 			float64(usage.PromptTokens)*modelPrice.Input +
-			float64(usage.CacheCreationInputTokens)*modelPrice.CacheWrite) * 1e-6
+			float64(usage.CacheCreationInputTokens)*modelPrice.CacheWrite) * 1e-6)
 	} else {
-		m.Stats.InputCost = (float64(usage.PromptTokensDetails.CachedTokens)*modelPrice.CacheRead + float64(usage.PromptTokens-usage.PromptTokensDetails.CachedTokens)*modelPrice.Input) * 1e-6
+		m.Stats.InputCost = model.StatsCost((float64(usage.PromptTokensDetails.CachedTokens)*modelPrice.CacheRead + float64(usage.PromptTokens-usage.PromptTokensDetails.CachedTokens)*modelPrice.Input) * 1e-6)
 	}
-	m.Stats.OutputCost = float64(usage.CompletionTokens) * modelPrice.Output * 1e-6
+	m.Stats.OutputCost = model.StatsCost(float64(usage.CompletionTokens) * modelPrice.Output * 1e-6)
 }
 
 func (m *RelayMetrics) Save(ctx context.Context, success bool, err error, attempts []model.ChannelAttempt) {
@@ -317,7 +317,7 @@ func (m *RelayMetrics) Save(ctx context.Context, success bool, err error, attemp
 	log.Infof("relay complete: model=%s, channel=%d(%s), success=%t, duration=%dms, input_token=%d, output_token=%d, input_cost=%f, output_cost=%f, total_cost=%f, attempts=%d",
 		m.RequestModel, channelID, channelName, success, duration.Milliseconds(),
 		m.Stats.InputToken, m.Stats.OutputToken,
-		m.Stats.InputCost, m.Stats.OutputCost, m.Stats.InputCost+m.Stats.OutputCost,
+		m.Stats.InputCost, m.Stats.OutputCost, m.Stats.TotalCost(),
 		len(attempts))
 
 	m.saveLog(ctx, success, err, duration, attempts, channelID, channelName)
@@ -396,7 +396,7 @@ func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, dur
 	// Usage
 	relayLog.InputTokens = int(m.Stats.InputToken)
 	relayLog.OutputTokens = int(m.Stats.OutputToken)
-	relayLog.Cost = m.Stats.InputCost + m.Stats.OutputCost
+	relayLog.Cost = m.Stats.TotalCost()
 	requestCapture, responseCapture := m.requestBodyCapture, m.responseBodyCapture
 	mediaSummary := m.skipBodyCapture.Load()
 	if mediaSummary {

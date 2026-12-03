@@ -210,6 +210,8 @@ SQLite 模式默认启用低负载后台维护。它会先按日志保留周期�
 
 > 💡 **提示**：MySQL 和 PostgreSQL 需要先手动创建数据库，程序会自动创建表结构。
 
+已有 SQLite 实例可按 [PostgreSQL 迁移指南](docs/postgres-migration.md) 切换数据库并恢复历史数据。
+
 **环境变量：**
 
 所有配置项均可通过环境变量覆盖，格式为 `OCTOPUS_` + 配置路径（用 `_` 连接）：
