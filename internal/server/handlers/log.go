@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -47,8 +48,6 @@ func init() {
 func listLog(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
-	startTimeStr := c.Query("start_time")
-	endTimeStr := c.Query("end_time")
 
 	if page < 1 {
 		page = 1
@@ -57,29 +56,61 @@ func listLog(c *gin.Context) {
 		pageSize = 20
 	}
 
-	var startTime, endTime *int
-	if startTimeStr != "" && endTimeStr != "" {
-		st, err := strconv.Atoi(startTimeStr)
-		if err != nil {
-			resp.Error(c, http.StatusBadRequest, err.Error())
-			return
-		}
-		et, err := strconv.Atoi(endTimeStr)
-		if err != nil {
-			resp.Error(c, http.StatusBadRequest, err.Error())
-			return
-		}
-		startTime = &st
-		endTime = &et
+	filter, err := parseRelayLogFilter(c)
+	if err != nil {
+		resp.Error(c, http.StatusBadRequest, err.Error())
+		return
 	}
-
-	logs, err := op.RelayLogList(c.Request.Context(), startTime, endTime, page, pageSize)
+	var beforeID int64
+	if value := c.Query("before_id"); value != "" {
+		beforeID, err = strconv.ParseInt(value, 10, 64)
+		if err != nil || beforeID <= 0 {
+			resp.Error(c, http.StatusBadRequest, "invalid before_id")
+			return
+		}
+		page = 1
+	}
+	logs, err := op.RelayLogList(c.Request.Context(), filter, beforeID, page, pageSize)
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-
 	resp.Success(c, logs)
+}
+
+func parseRelayLogFilter(c *gin.Context) (op.RelayLogFilter, error) {
+	filter := op.RelayLogFilter{SessionTraceID: strings.ToLower(strings.TrimSpace(c.Query("session_trace_id")))}
+	if len(filter.SessionTraceID) > 36 {
+		return filter, errors.New("invalid session trace ID")
+	}
+	if value := strings.TrimSpace(c.Query("client_ip")); value != "" {
+		address, err := netip.ParseAddr(value)
+		if err != nil {
+			return filter, errors.New("invalid client IP address")
+		}
+		filter.ClientIP = address.WithZone("").Unmap().String()
+	}
+	if value := c.Query("channel_id"); value != "" {
+		id, err := strconv.Atoi(value)
+		if err != nil || id <= 0 {
+			return filter, errors.New("invalid channel ID")
+		}
+		filter.ChannelID = id
+	}
+	startTimeStr, endTimeStr := c.Query("start_time"), c.Query("end_time")
+	if startTimeStr != "" && endTimeStr != "" {
+		st, err := strconv.Atoi(startTimeStr)
+		if err != nil {
+			return filter, err
+		}
+		et, err := strconv.Atoi(endTimeStr)
+		if err != nil {
+			return filter, err
+		}
+		filter.StartTime = &st
+		filter.EndTime = &et
+	}
+	return filter, nil
 }
 
 func clearLog(c *gin.Context) {
@@ -185,13 +216,18 @@ func streamLog(c *gin.Context) {
 	}
 
 	op.RelayLogStreamTokenRevoke(token)
+	filter, err := parseRelayLogFilter(c)
+	if err != nil {
+		resp.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Connection", "keep-alive")
 	c.Header("X-Accel-Buffering", "no")
 
-	logChan := op.RelayLogSubscribe()
+	logChan := op.RelayLogSubscribe(filter)
 	defer op.RelayLogUnsubscribe(logChan)
 
 	if _, err := c.Writer.WriteString(": connected\n\n"); err != nil {

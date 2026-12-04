@@ -12,6 +12,7 @@ import { useTheme } from 'next-themes';
 import { fetchRelayLogBody, type RelayLog, type RelayLogBodyKind, type ChannelAttempt } from '@/api/endpoints/log';
 import { getModelIcon } from '@/lib/model-icons';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { CopyIconButton } from '@/components/common/CopyButton';
 import { toast } from '@/components/common/Toast';
@@ -299,7 +300,31 @@ function DeferredJsonContent({ content, fallbackText, truncated = false }: { con
     );
 }
 
-export function LogCard({ log }: { log: RelayLog }) {
+function LogSessionDetails({ log, onFilter }: { log: RelayLog; onFilter: (id: string) => void }) {
+    const t = useTranslations('log.filters');
+    const { setIsOpen } = useMorphingDialog();
+    const sessionTraceID = log.session_trace_id;
+    if (!sessionTraceID && !log.client_ip) return null;
+
+    return (
+        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            {log.client_ip && <span>{t('clientIP')} <code>{log.client_ip}</code></span>}
+            {sessionTraceID && (
+                <div className="flex flex-wrap items-center gap-2">
+                    <span>{t('session')} <code>{sessionTraceID}</code></span>
+                    <Button size="sm" variant="outline" onClick={() => {
+                        setIsOpen(false);
+                        onFilter(sessionTraceID);
+                    }}>
+                        {t('viewSession')}
+                    </Button>
+                </div>
+            )}
+        </div>
+    );
+}
+
+export function LogCard({ log, onFilterBySession }: { log: RelayLog; onFilterBySession: (id: string) => void }) {
     const t = useTranslations('log.card');
     const { Avatar: ModelAvatar, color: brandColor } = useMemo(
         () => getModelIcon(log.actual_model_name),
@@ -440,6 +465,8 @@ export function LogCard({ log }: { log: RelayLog }) {
                                 <Pin className="size-3.5 shrink-0 text-amber-500" />
                             )}
                         </MorphingDialogTitle>
+
+                        <LogSessionDetails log={log} onFilter={onFilterBySession} />
 
                         <MorphingDialogDescription className="flex-1 min-h-0">
                             <div className="flex flex-col min-h-0 h-full gap-4">

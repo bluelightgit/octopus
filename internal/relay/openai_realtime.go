@@ -68,6 +68,7 @@ func forwardOpenAIRealtime(c *gin.Context, group dbmodel.Group, requestModel str
 	endRelayActivity := activity.BeginRelayRequest()
 	defer endRelayActivity()
 	metrics := newRelayMetrics(apiKeyID, requestModel, nil, true)
+	metrics.ClientIP = c.ClientIP()
 	metrics.setMediaRequest(c.Request, "websocket")
 	metrics.archiveMediaWebSocket()
 	defer metrics.discardBodyCaptures()

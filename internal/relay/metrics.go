@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -34,9 +35,11 @@ var (
 
 // RelayMetrics 负责最终的日志收集与持久化
 type RelayMetrics struct {
-	APIKeyID     int
-	RequestModel string
-	StartTime    time.Time
+	APIKeyID       int
+	RequestModel   string
+	StartTime      time.Time
+	ClientIP       string
+	SessionTraceID string
 
 	// 首 Token 时间
 	FirstTokenTime time.Time
@@ -350,12 +353,16 @@ func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, dur
 	relayLog := model.RelayLog{
 		Time:             m.StartTime.Unix(),
 		RequestModelName: m.RequestModel,
+		SessionTraceID:   m.SessionTraceID,
 		ChannelName:      channelName,
 		ChannelId:        channelID,
 		ActualModelName:  actualModel,
 		UseTime:          int(duration.Milliseconds()),
 		Attempts:         attempts,
 		TotalAttempts:    len(attempts),
+	}
+	if address, parseErr := netip.ParseAddr(m.ClientIP); parseErr == nil {
+		relayLog.ClientIP = address.WithZone("").Unmap().String()
 	}
 
 	if apiKey, getErr := op.APIKeyGet(m.APIKeyID, ctx); getErr == nil {

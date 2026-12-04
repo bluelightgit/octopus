@@ -24,6 +24,9 @@ func Start() error {
 	}
 
 	r := gin.New()
+	if err := r.SetTrustedProxies(conf.AppConfig.Server.TrustedProxies); err != nil {
+		return fmt.Errorf("invalid server trusted proxies: %w", err)
+	}
 	r.Use(gin.CustomRecovery(func(c *gin.Context, recovered interface{}) {
 		resp.Error(c, http.StatusInternalServerError, resp.ErrInternalServer)
 		c.Abort()

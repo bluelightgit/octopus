@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -22,6 +23,9 @@ type responsesStatefulRequestContext struct {
 	SelectedLookupKey    string
 	PinnedRoute          *affinityRoute
 	HasContinuationState bool
+	SessionTraceID       string
+	apiKeyID             int
+	ttl                  time.Duration
 	mu                   sync.Mutex
 }
 
@@ -63,6 +67,17 @@ func buildResponsesStatefulRequestContext(group dbmodel.Group, apiKeyID int, req
 
 	ttl := responsesAffinityTTL(group)
 	pinnedRoute, selectedLookupKey := getResponsesAffinityRoute(apiKeyID, lookupKeys, ttl)
+	var sessionTraceID string
+	if hasContinuationState {
+		sessionTraceID = sessionTraces.lookup(apiKeyID, lookupKeys, ttl)
+	}
+	if sessionTraceID == "" && state.ConversationID != "" {
+		key := responsesAffinityKeyForConversation(group.ID, requestModel, state.ConversationID)
+		sessionTraceID = hashAffinityString(responsesAffinityStoreKey(apiKeyID, key))[:32]
+	}
+	if sessionTraceID == "" {
+		sessionTraceID = strings.ToLower(rand.Text())
+	}
 
 	return &responsesStatefulRequestContext{
 		Mode:                 mode,
@@ -70,6 +85,9 @@ func buildResponsesStatefulRequestContext(group dbmodel.Group, apiKeyID int, req
 		SelectedLookupKey:    selectedLookupKey,
 		PinnedRoute:          pinnedRoute,
 		HasContinuationState: hasContinuationState,
+		SessionTraceID:       sessionTraceID,
+		apiKeyID:             apiKeyID,
+		ttl:                  ttl,
 	}
 }
 
@@ -120,6 +138,9 @@ func (c *responsesStatefulRequestContext) ObserveLookupKey(key string) {
 		}
 	}
 	c.ObservedLookupKeys = append(c.ObservedLookupKeys, key)
+	if c.SessionTraceID != "" {
+		sessionTraces.remember(c.apiKeyID, key, c.SessionTraceID, c.ttl)
+	}
 }
 
 func (c *responsesStatefulRequestContext) AllLookupKeys() []string {
@@ -178,7 +199,7 @@ func observeResponsesAffinityFromObject(groupID int, requestModel string, ctx *r
 		if responseID := jsonStringValue(obj["id"]); responseID != "" {
 			ctx.ObserveLookupKey(responsesAffinityKeyForResponseID(groupID, requestModel, responseID))
 		}
-		if conversationID := jsonStringValue(obj["conversation"]); conversationID != "" {
+		if conversationID := responsesConversationID(obj["conversation"]); conversationID != "" {
 			ctx.ObserveLookupKey(responsesAffinityKeyForConversation(groupID, requestModel, conversationID))
 		}
 		for _, encryptedContent := range extractEncryptedContents(obj) {
@@ -213,14 +234,16 @@ func parseResponsesRequestState(raw []byte) responsesRequestState {
 	}
 
 	state.PreviousResponseID = jsonStringValue(obj["previous_response_id"])
-	state.ConversationID = jsonStringValue(obj["conversation"])
-	if state.ConversationID == "" {
-		if conversationObj, ok := obj["conversation"].(map[string]any); ok {
-			state.ConversationID = jsonStringValue(conversationObj["id"])
-		}
-	}
+	state.ConversationID = responsesConversationID(obj["conversation"])
 	state.EncryptedContents = extractEncryptedContents(obj)
 	return state
+}
+
+func responsesConversationID(value any) string {
+	if conversation, ok := value.(map[string]any); ok {
+		return jsonStringValue(conversation["id"])
+	}
+	return jsonStringValue(value)
 }
 
 func extractEncryptedContents(node any) []string {

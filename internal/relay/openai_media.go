@@ -105,6 +105,7 @@ func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmo
 		return
 	}
 	metrics := newRelayMetrics(apiKeyID, body.model, nil, true)
+	metrics.ClientIP = c.ClientIP()
 	metrics.setMediaRequest(c.Request, "http")
 	metrics.archiveMediaHTTP(c, archive, captureMedia)
 	defer metrics.discardBodyCaptures()

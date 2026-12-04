@@ -29,11 +29,11 @@ const (
 var relayLogCache = make([]model.RelayLog, 0, relayLogMaxSize)
 var relayLogCacheLock sync.Mutex
 
-var relayLogFlushLock sync.Mutex
+var relayLogFlushLock sync.RWMutex
 
 var sqliteMaintenanceLock sync.Mutex
 
-var relayLogSubscribers = make(map[chan model.RelayLog]struct{})
+var relayLogSubscribers = make(map[chan model.RelayLog]RelayLogFilter)
 var relayLogSubscribersLock sync.RWMutex
 
 var relayLogStreamTokens = make(map[string]struct{})
@@ -66,10 +66,10 @@ func RelayLogStreamTokenRevoke(token string) {
 	relayLogStreamTokensLock.Unlock()
 }
 
-func RelayLogSubscribe() chan model.RelayLog {
+func RelayLogSubscribe(filter RelayLogFilter) chan model.RelayLog {
 	ch := make(chan model.RelayLog, 10)
 	relayLogSubscribersLock.Lock()
-	relayLogSubscribers[ch] = struct{}{}
+	relayLogSubscribers[ch] = filter
 	relayLogSubscribersLock.Unlock()
 	return ch
 }
@@ -85,7 +85,10 @@ func notifySubscribers(relayLog model.RelayLog) {
 	relayLogSubscribersLock.RLock()
 	defer relayLogSubscribersLock.RUnlock()
 
-	for ch := range relayLogSubscribers {
+	for ch, filter := range relayLogSubscribers {
+		if !filter.Matches(relayLog) {
+			continue
+		}
 		select {
 		case ch <- relayLog:
 		default:
@@ -135,13 +138,12 @@ func RelayLogAdd(ctx context.Context, relayLog model.RelayLog) error {
 	if !enabled {
 		maxSize = relayLogMaxSizeNoDB
 	}
-	relayLog.ID = snowflake.GenerateID()
-	go notifySubscribers(relayLog)
-
 	relayLogCacheLock.Lock()
+	relayLog.ID = snowflake.GenerateID()
 	relayLogCache = append(relayLogCache, relayLog)
 	cacheSize := len(relayLogCache)
 	relayLogCacheLock.Unlock()
+	go notifySubscribers(relayLog)
 	if cacheSize >= maxSize {
 		if enabled {
 			return relayLogFlushToDB(ctx)
@@ -429,24 +431,39 @@ func sqliteIncrementalVacuumIfNeeded(ctx context.Context) error {
 	return nil
 }
 
-// RelayLogList 查询日志列表，支持可选的时间范围过滤
-// startTime 和 endTime 为 nil 时表示不限制时间范围
-func RelayLogList(ctx context.Context, startTime, endTime *int, page, pageSize int) ([]model.RelayLog, error) {
+type RelayLogFilter struct {
+	StartTime, EndTime *int
+	SessionTraceID     string
+	ClientIP           string
+	ChannelID          int
+}
+
+func (f RelayLogFilter) Matches(log model.RelayLog) bool {
+	return (f.StartTime == nil || f.EndTime == nil || log.Time >= int64(*f.StartTime) && log.Time <= int64(*f.EndTime)) &&
+		(f.SessionTraceID == "" || log.SessionTraceID == f.SessionTraceID) &&
+		(f.ClientIP == "" || log.ClientIP == f.ClientIP) &&
+		(f.ChannelID == 0 || log.ChannelId == f.ChannelID)
+}
+
+// RelayLogList applies the same filters to in-memory and persisted logs. A
+// beforeID cursor lets callers page older results while new logs are arriving.
+func RelayLogList(ctx context.Context, filter RelayLogFilter, beforeID int64, page, pageSize int) ([]model.RelayLog, error) {
 	enabled, err := SettingGetBool(model.SettingKeyRelayLogKeepEnabled)
 	if err != nil {
 		return nil, err
 	}
-	hasTimeFilter := startTime != nil && endTime != nil
+	if enabled {
+		// Keep a row from appearing in both the cache snapshot and SQL results
+		// if the batch saver runs while this page is being assembled.
+		relayLogFlushLock.RLock()
+		defer relayLogFlushLock.RUnlock()
+	}
 
 	// 获取缓存中符合条件的日志
 	relayLogCacheLock.Lock()
 	var cachedLogs []model.RelayLog
 	for _, log := range relayLogCache {
-		if hasTimeFilter {
-			if log.Time >= int64(*startTime) && log.Time <= int64(*endTime) {
-				cachedLogs = append(cachedLogs, log)
-			}
-		} else {
+		if (beforeID == 0 || log.ID < beforeID) && filter.Matches(log) {
 			cachedLogs = append(cachedLogs, log)
 		}
 	}
@@ -481,8 +498,20 @@ func RelayLogList(ctx context.Context, startTime, endTime *int, page, pageSize i
 			}
 
 			query := db.GetReadDB().WithContext(ctx)
-			if hasTimeFilter {
-				query = query.Where("time >= ? AND time <= ?", *startTime, *endTime)
+			if filter.StartTime != nil && filter.EndTime != nil {
+				query = query.Where("time >= ? AND time <= ?", *filter.StartTime, *filter.EndTime)
+			}
+			if filter.SessionTraceID != "" {
+				query = query.Where("session_trace_id = ?", filter.SessionTraceID)
+			}
+			if filter.ClientIP != "" {
+				query = query.Where("client_ip = ?", filter.ClientIP)
+			}
+			if filter.ChannelID > 0 {
+				query = query.Where("channel_id = ?", filter.ChannelID)
+			}
+			if beforeID > 0 {
+				query = query.Where("id < ?", beforeID)
 			}
 
 			var dbLogs []model.RelayLog

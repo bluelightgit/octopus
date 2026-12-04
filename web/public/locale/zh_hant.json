@@ -511,7 +511,20 @@
     },
     "log": {
         "list": {
-            "noMore": "沒有更多日誌了"
+            "noMore": "沒有更多日誌了",
+            "empty": "沒有符合條件的日誌",
+            "failed": "日誌載入失敗。{message}"
+        },
+        "filters": {
+            "label": "日誌篩選",
+            "session": "工作階段 ID",
+            "clientIP": "用戶端 IP",
+            "channel": "渠道",
+            "channelId": "渠道 #{id}",
+            "allChannels": "全部渠道",
+            "apply": "篩選",
+            "reset": "重設",
+            "viewSession": "查看同一工作階段"
         },
         "card": {
             "error": "錯誤",

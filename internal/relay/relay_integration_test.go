@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -84,7 +85,7 @@ func lastRelayLog(t *testing.T, ctx context.Context) dbmodel.RelayLog {
 	t.Helper()
 	page := 1
 	pageSize := 10
-	logs, err := op.RelayLogList(ctx, nil, nil, page, pageSize)
+	logs, err := op.RelayLogList(ctx, op.RelayLogFilter{}, 0, page, pageSize)
 	if err != nil {
 		t.Fatalf("RelayLogList failed: %v", err)
 	}
@@ -92,6 +93,70 @@ func lastRelayLog(t *testing.T, ctx context.Context) dbmodel.RelayLog {
 		t.Fatalf("expected relay logs, got none")
 	}
 	return logs[0]
+}
+
+func TestRelayLogLinksChatTurnsAndRecordsClientIP(t *testing.T) {
+	ctx := setupRelayTestEnv(t)
+	apiKey := createRelayTestAPIKey(t, ctx)
+	requestModel := fmt.Sprintf("chat-session-log-%d", time.Now().UnixNano())
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct{ Stream bool }
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode upstream request: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if request.Stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, `data: {"id":"chatcmpl-session","object":"chat.completion.chunk","model":"upstream-chat","choices":[{"index":0,"delta":{"role":"assistant","content":"first answer"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"chatcmpl-session","object":"chat.completion","model":"upstream-chat","choices":[{"index":0,"message":{"role":"assistant","content":"first answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":8,"completion_tokens":3,"total_tokens":11}}`)
+	}))
+	defer upstream.Close()
+	channel := createRelayTestChannel(t, ctx, "session-chat", outbound.OutboundTypeOpenAIChat, upstream.URL+"/v1")
+	group := &dbmodel.Group{Name: requestModel, Mode: dbmodel.GroupModeFailover, SessionKeepTime: 60}
+	if err := op.GroupCreate(group, ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := op.GroupItemAdd(&dbmodel.GroupItem{GroupID: group.ID, ChannelID: channel.ID, ModelName: "upstream-chat"}, ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	engine := gin.New()
+	if err := engine.SetTrustedProxies([]string{"192.0.2.1"}); err != nil {
+		t.Fatal(err)
+	}
+	engine.POST("/v1/chat/completions", func(c *gin.Context) {
+		c.Set("api_key_id", apiKey.ID)
+		Handler(inbound.InboundTypeOpenAIChat, c)
+	})
+	call := func(messages, remoteAddr, forwardedIP string, stream bool) dbmodel.RelayLog {
+		t.Helper()
+		requestBody := fmt.Sprintf(`{"model":%q,"messages":%s,"stream":%t}`, requestModel, messages, stream)
+		request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(requestBody))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("X-Forwarded-For", forwardedIP)
+		request.RemoteAddr = remoteAddr
+		response := httptest.NewRecorder()
+		engine.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("chat HTTP %d: %s", response.Code, response.Body)
+		}
+		return lastRelayLog(t, ctx)
+	}
+	const opening = `[{"role":"user","content":"first question"}]`
+	const continuation = `[{"role":"user","content":"first question"},{"role":"assistant","content":"first answer"},{"role":"user","content":"next question"}]`
+	first := call(opening, "198.51.100.20:1234", "203.0.113.80", true)
+	next := call(continuation, "192.0.2.1:1234", "198.51.100.20", false)
+	independent := call(opening, "198.51.100.20:1234", "203.0.113.80", false)
+	if first.SessionTraceID == "" || next.SessionTraceID != first.SessionTraceID || independent.SessionTraceID == first.SessionTraceID {
+		t.Fatalf("unexpected session IDs: first %q, next %q, independent %q", first.SessionTraceID, next.SessionTraceID, independent.SessionTraceID)
+	}
+	if first.ClientIP != "198.51.100.20" || next.ClientIP != first.ClientIP {
+		t.Fatalf("unexpected client IPs: direct %q, proxied %q", first.ClientIP, next.ClientIP)
+	}
 }
 
 func assertRelayLogContainsEventTypes(t *testing.T, got []string, want ...string) {

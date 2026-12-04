@@ -102,7 +102,8 @@ http://localhost:3000
 {
   "server": {
     "host": "0.0.0.0",
-    "port": 8080
+    "port": 8080,
+    "trusted_proxies": []
   },
   "database": {
     "type": "sqlite",
@@ -220,6 +221,7 @@ SQLite 模式默认启用低负载后台维护。它会先按日志保留周期�
 |----------|-----------|
 | `OCTOPUS_SERVER_PORT` | `server.port` |
 | `OCTOPUS_SERVER_HOST` | `server.host` |
+| `OCTOPUS_SERVER_TRUSTED_PROXIES` | `server.trusted_proxies`（逗号分隔的 IP 或 CIDR） |
 | `OCTOPUS_DATABASE_TYPE` | `database.type` |
 | `OCTOPUS_DATABASE_PATH` | `database.path` |
 | `OCTOPUS_LOG_LEVEL` | `log.level` |
@@ -388,6 +390,12 @@ SQLite 模式默认启用低负载后台维护。它会先按日志保留周期�
 > 💡 **提示**：如需覆盖某个模型的默认价格，只需在价格管理页面为其设置自定义价格即可。
 
 ---
+
+### 日志筛选
+
+日志支持按会话、客户端 IP 和日志记录的渠道组合筛选。在日志详情点击「查看同会话」即可查看相关请求。开启路由亲和的 Chat Completions 和 Messages 请求，会在分组的会话保持时间内按已完成的对话前缀关联。Responses 使用请求和上游响应里的续接信息。会话和 IP 从新请求开始记录，已有日志可按渠道筛选。
+
+默认记录直连地址。经反向代理访问时，将代理的 IP 或 CIDR 加入 `server.trusted_proxies`，Octopus 才会从这些代理的转发请求头读取客户端 IP。
 
 ### ⚙️ 设置
 

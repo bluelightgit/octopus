@@ -102,7 +102,8 @@ The configuration file is located at `data/config.json` by default and is automa
 {
   "server": {
     "host": "0.0.0.0",
-    "port": 8080
+    "port": 8080,
+    "trusted_proxies": []
   },
   "database": {
     "type": "sqlite",
@@ -218,6 +219,7 @@ All configuration options can be overridden via environment variables using the 
 |---------------------|---------------------|
 | `OCTOPUS_SERVER_PORT` | `server.port` |
 | `OCTOPUS_SERVER_HOST` | `server.host` |
+| `OCTOPUS_SERVER_TRUSTED_PROXIES` | `server.trusted_proxies` (comma-separated IP addresses or CIDRs) |
 | `OCTOPUS_DATABASE_TYPE` | `database.type` |
 | `OCTOPUS_DATABASE_PATH` | `database.path` |
 | `OCTOPUS_LOG_LEVEL` | `log.level` |
@@ -386,6 +388,12 @@ Manage model pricing information in the system.
 > 💡 **Tip**: To override a model's default price, simply set a custom price for it in the price management page.
 
 ---
+
+### Log filters
+
+Filter relay logs by session, client IP, or the channel recorded for the request. Open a log and select **View session** to see related requests. Chat Completions and Messages use completed conversation prefixes within the group's session retention window when route affinity is enabled. Responses uses continuation information from the request and upstream response. Log records gain session and IP fields as new requests arrive. Existing rows can be filtered by channel.
+
+Octopus records the direct peer IP by default. Behind a reverse proxy, set `server.trusted_proxies` to the IP addresses or CIDRs of your proxies to use forwarded client IPs.
 
 ### ⚙️ Settings
 

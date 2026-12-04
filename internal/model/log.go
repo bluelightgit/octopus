@@ -28,11 +28,12 @@ type ChannelAttempt struct {
 }
 
 type RelayLog struct {
-	ID                       int64            `json:"id" gorm:"primaryKey;autoIncrement:false"`              // Snowflake ID
+	ID        int64 `json:"id" gorm:"primaryKey;autoIncrement:false;index:idx_relay_logs_session,priority:2;index:idx_relay_logs_client_ip,priority:2;index:idx_relay_logs_channel,priority:2"` // Snowflake ID
+	ChannelId int   `json:"channel" gorm:"index:idx_relay_logs_channel,priority:1"`                                                                                                             // 实际使用的渠道ID
+
 	Time                     int64            `json:"time" gorm:"index:idx_relay_logs_time"`                 // 时间戳（秒）
 	RequestModelName         string           `json:"request_model_name"`                                    // 请求模型名称
 	RequestAPIKeyName        string           `json:"request_api_key_name"`                                  // 请求使用的 API Key 名称
-	ChannelId                int              `json:"channel"`                                               // 实际使用的渠道ID
 	ChannelName              string           `json:"channel_name"`                                          // 渠道名称
 	ActualModelName          string           `json:"actual_model_name"`                                     // 实际使用模型名称
 	InputTokens              int              `json:"input_tokens"`                                          // 输入Token
@@ -66,4 +67,7 @@ type RelayLog struct {
 	ResponseBodyEncoding     string           `json:"response_body_encoding,omitempty"`                      // 内联响应体编码
 	RequestBodyStorageError  string           `json:"request_body_storage_error,omitempty"`                  // 请求体外部存储错误标记
 	ResponseBodyStorageError string           `json:"response_body_storage_error,omitempty"`                 // 响应体外部存储错误标记
+
+	SessionTraceID string `json:"session_trace_id,omitempty" gorm:"size:36;index:idx_relay_logs_session,priority:1"`
+	ClientIP       string `json:"client_ip,omitempty" gorm:"size:45;index:idx_relay_logs_client_ip,priority:1"`
 }

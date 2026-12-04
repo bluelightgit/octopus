@@ -40,7 +40,7 @@ func waitForLatestRelayLog(t *testing.T, ctx context.Context) dbmodel.RelayLog {
 	for {
 		page := 1
 		pageSize := 10
-		logs, err := op.RelayLogList(ctx, nil, nil, page, pageSize)
+		logs, err := op.RelayLogList(ctx, op.RelayLogFilter{}, 0, page, pageSize)
 		if err == nil && len(logs) > 0 {
 			return logs[0]
 		}
@@ -762,7 +762,7 @@ func TestHandleResponsesWebsocket_ReusesPinnedRouteForContinuation(t *testing.T)
 	ctx := setupRelayTestEnv(t)
 	apiKey := createRelayTestAPIKey(t, ctx)
 
-	requestModel := "responses-ws-continuation-affinity"
+	requestModel := fmt.Sprintf("responses-ws-continuation-affinity-%d", time.Now().UnixNano())
 	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
 	var firstHits int32
 	firstUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -808,10 +808,10 @@ func TestHandleResponsesWebsocket_ReusesPinnedRouteForContinuation(t *testing.T)
 	firstChannel := createRelayTestChannel(t, ctx, "responses-ws-first", outbound.OutboundTypeOpenAIResponse, firstUpstream.URL+"/v1")
 	secondChannel := createRelayTestChannel(t, ctx, "responses-ws-second", outbound.OutboundTypeOpenAIResponse, secondUpstream.URL+"/v1")
 	group := createResponsesWebsocketGroup(t, ctx, requestModel, true)
-	if err := op.GroupItemAdd(&dbmodel.GroupItem{GroupID: group.ID, ChannelID: firstChannel.ID, ModelName: "first-upstream", Priority: 1, Weight: 1}, ctx); err != nil {
+	if err := op.GroupItemAdd(&dbmodel.GroupItem{GroupID: group.ID, ChannelID: firstChannel.ID, ModelName: requestModel + "-first", Priority: 1, Weight: 1}, ctx); err != nil {
 		t.Fatalf("add first channel failed: %v", err)
 	}
-	if err := op.GroupItemAdd(&dbmodel.GroupItem{GroupID: group.ID, ChannelID: secondChannel.ID, ModelName: "second-upstream", Priority: 2, Weight: 1}, ctx); err != nil {
+	if err := op.GroupItemAdd(&dbmodel.GroupItem{GroupID: group.ID, ChannelID: secondChannel.ID, ModelName: requestModel + "-second", Priority: 2, Weight: 1}, ctx); err != nil {
 		t.Fatalf("add second channel failed: %v", err)
 	}
 
@@ -838,7 +838,7 @@ func TestHandleResponsesWebsocket_ReusesPinnedRouteForContinuation(t *testing.T)
 	if err != nil {
 		t.Fatalf("dial first websocket failed: %v", err)
 	}
-	if err := conn1.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"responses-ws-continuation-affinity","input":"hi"}`)); err != nil {
+	if err := conn1.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"`+requestModel+`","input":"hi"}`)); err != nil {
 		t.Fatalf("write first request failed: %v", err)
 	}
 	firstEvents := readEvents(conn1)
@@ -857,7 +857,7 @@ func TestHandleResponsesWebsocket_ReusesPinnedRouteForContinuation(t *testing.T)
 	if err != nil {
 		t.Fatalf("dial second websocket failed: %v", err)
 	}
-	if err := conn2.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"responses-ws-continuation-affinity","previous_response_id":"resp_chain","input":"next"}`)); err != nil {
+	if err := conn2.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"`+requestModel+`","previous_response_id":"resp_chain","input":"next"}`)); err != nil {
 		t.Fatalf("write continuation request failed: %v", err)
 	}
 	secondEvents := readEvents(conn2)
@@ -870,6 +870,14 @@ func TestHandleResponsesWebsocket_ReusesPinnedRouteForContinuation(t *testing.T)
 	}
 	if got := atomic.LoadInt32(&secondHits); got != 2 {
 		t.Fatalf("expected second upstream to serve continuation, got %d", got)
+	}
+	logs, err := op.RelayLogList(ctx, op.RelayLogFilter{}, 0, 1, 10)
+	for deadline := time.Now().Add(time.Second); len(logs) < 2 && err == nil && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+		logs, err = op.RelayLogList(ctx, op.RelayLogFilter{}, 0, 1, 10)
+	}
+	if err != nil || len(logs) != 2 || logs[1].SessionTraceID == "" || logs[0].SessionTraceID != logs[1].SessionTraceID {
+		t.Fatalf("expected both websocket connections to share a logged session, got %d logs, err=%v", len(logs), err)
 	}
 }
 

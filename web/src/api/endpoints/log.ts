@@ -1,5 +1,4 @@
-import type { InfiniteData } from '@tanstack/react-query';
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient, API_BASE_URL } from '../client';
 import { logger } from '@/lib/logger';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -32,6 +31,8 @@ export interface RelayLog {
     time: number;                // 时间戳
     request_model_name: string;  // 请求模型名称
     request_api_key_name?: string; // 请求使用的 API Key 名称
+    session_trace_id?: string;
+    client_ip?: string;
     channel: number;             // 实际使用的渠道ID
     channel_name: string;        // 渠道名称
     actual_model_name: string;   // 实际使用模型名称
@@ -79,11 +80,21 @@ export function fetchRelayLogBody(id: number, kind: RelayLogBodyKind): Promise<R
 /**
  * 日志列表查询参数
  */
-export interface LogListParams {
-    page?: number;
-    page_size?: number;
+export interface LogFilters {
+    session_trace_id?: string;
+    client_ip?: string;
+    channel_id?: number;
     start_time?: number;
     end_time?: number;
+}
+
+function logFilterParams(filters: LogFilters): URLSearchParams {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) {
+        if (value !== undefined && value !== '') params.set(key, String(value));
+    }
+    params.sort();
+    return params;
 }
 
 /**
@@ -103,6 +114,7 @@ export function useClearLogs() {
         },
         onSuccess: () => {
             logger.log('日志清空成功');
+            queryClient.setQueriesData<RelayLog[]>({ queryKey: ['logs', 'live'] }, []);
             queryClient.invalidateQueries({ queryKey: ['logs'] });
         },
         onError: (error) => {
@@ -111,7 +123,8 @@ export function useClearLogs() {
     });
 }
 
-const logsInfiniteQueryKey = (pageSize: number) => ['logs', 'infinite', pageSize] as const;
+const logsInfiniteQueryKey = (pageSize: number, filterQuery: string) => ['logs', 'infinite', pageSize, filterQuery] as const;
+const logsLiveQueryKey = (filterQuery: string) => ['logs', 'live', filterQuery] as const;
 
 /**
  * 日志管理 Hook
@@ -126,30 +139,32 @@ const logsInfiniteQueryKey = (pageSize: number) => ['logs', 'infinite', pageSize
  * // 滚动到底部时加载更多
  * if (hasMore && !isLoadingMore) loadMore();
  */
-export function useLogs(options: { pageSize?: number } = {}) {
-    const { pageSize = 20 } = options;
+export function useLogs(options: { pageSize?: number; filters?: LogFilters } = {}) {
+    const { pageSize = 20, filters = {} } = options;
+    const filterQuery = logFilterParams(filters).toString();
 
     const [isConnected, setIsConnected] = useState(false);
     const [error, setError] = useState<Error | null>(null);
     const eventSourceRef = useRef<EventSource | null>(null);
 
     const queryClient = useQueryClient();
+    const { data: liveLogs } = useQuery<RelayLog[]>({
+        queryKey: logsLiveQueryKey(filterQuery),
+        enabled: false,
+        initialData: [],
+    });
 
     const logsQuery = useInfiniteQuery({
-        queryKey: logsInfiniteQueryKey(pageSize),
-        initialPageParam: 1,
+        queryKey: logsInfiniteQueryKey(pageSize, filterQuery),
+        initialPageParam: 0,
         queryFn: async ({ pageParam }) => {
-            const params = new URLSearchParams();
-            params.set('page', String(pageParam));
+            const params = new URLSearchParams(filterQuery);
+            if (pageParam > 0) params.set('before_id', String(pageParam));
             params.set('page_size', String(pageSize));
-            const result = await apiClient.get<RelayLog[] | null>(`/api/v1/log/list?${params.toString()}`);
-            return result ?? [];
+            return (await apiClient.get<RelayLog[] | null>(`/api/v1/log/list?${params.toString()}`)) ?? [];
         },
-        getNextPageParam: (lastPage, allPages) => {
-            if (!lastPage || lastPage.length < pageSize) return undefined;
-            return allPages.length + 1;
-        },
-        staleTime: Infinity,
+        getNextPageParam: (lastPage) => lastPage.length === pageSize ? lastPage.at(-1)?.id : undefined,
+        refetchOnWindowFocus: false,
         refetchOnMount: 'always',
     });
 
@@ -158,7 +173,7 @@ export function useLogs(options: { pageSize?: number } = {}) {
         const seen = new Set<number>();
         const merged: RelayLog[] = [];
 
-        for (const page of pages) {
+        for (const page of [liveLogs, ...pages]) {
             for (const log of page) {
                 if (seen.has(log.id)) continue;
                 seen.add(log.id);
@@ -166,9 +181,9 @@ export function useLogs(options: { pageSize?: number } = {}) {
             }
         }
 
-        merged.sort((a, b) => b.time - a.time);
+        merged.sort((a, b) => b.id - a.id);
         return merged;
-    }, [logsQuery.data]);
+    }, [liveLogs, logsQuery.data]);
 
     const loadMore = useCallback(async () => {
         if (!logsQuery.hasNextPage) return;
@@ -189,37 +204,30 @@ export function useLogs(options: { pageSize?: number } = {}) {
                 const { token } = await apiClient.get<{ token: string }>('/api/v1/log/stream-token');
                 if (cancelled) return;
 
-                const eventSource = new EventSource(`${API_BASE_URL}/api/v1/log/stream?token=${token}`);
+                const params = new URLSearchParams(filterQuery);
+                params.set('token', token);
+                const eventSource = new EventSource(`${API_BASE_URL}/api/v1/log/stream?${params.toString()}`);
                 eventSourceRef.current = eventSource;
 
                 eventSource.onopen = () => {
+                    if (cancelled) return;
                     setIsConnected(true);
                     setError(null);
+                    void queryClient.invalidateQueries({ queryKey: logsInfiniteQueryKey(pageSize, filterQuery), exact: true });
                 };
 
                 eventSource.onmessage = (event) => {
+                    if (cancelled) return;
                     try {
                         const log: RelayLog = JSON.parse(event.data);
-                        queryClient.setQueryData(
-                            logsInfiniteQueryKey(pageSize),
-                            (old: InfiniteData<RelayLog[], number> | undefined) => {
-                                if (!old) {
-                                    return { pages: [[log]], pageParams: [1] };
-                                }
-
-                                const exists = old.pages.some((p) => p?.some((x) => x.id === log.id));
-                                if (exists) return old;
-
-                                const firstPage = old.pages[0] ?? [];
-                                return { ...old, pages: [[log, ...firstPage], ...old.pages.slice(1)] };
-                            }
-                        );
+                        queryClient.setQueryData<RelayLog[]>(logsLiveQueryKey(filterQuery), (old) => [log, ...(old ?? [])]);
                     } catch (e) {
                         logger.error('解析日志数据失败:', e);
                     }
                 };
 
                 eventSource.onerror = () => {
+                    if (cancelled) return;
                     setIsConnected(false);
                     setError(new Error('SSE 连接断开'));
                     eventSource.close();
@@ -240,16 +248,18 @@ export function useLogs(options: { pageSize?: number } = {}) {
             eventSourceRef.current = null;
             setIsConnected(false);
         };
-    }, [pageSize, queryClient]);
+    }, [pageSize, filterQuery, queryClient]);
 
     const clear = useCallback(() => {
-        queryClient.removeQueries({ queryKey: logsInfiniteQueryKey(pageSize) });
-    }, [pageSize, queryClient]);
+        queryClient.removeQueries({ queryKey: logsInfiniteQueryKey(pageSize, filterQuery) });
+        queryClient.setQueryData<RelayLog[]>(logsLiveQueryKey(filterQuery), []);
+    }, [pageSize, filterQuery, queryClient]);
 
     return {
         logs,
         isConnected,
         error,
+        listError: logsQuery.error,
         hasMore: !!logsQuery.hasNextPage,
         isLoading: logsQuery.isLoading,
         isLoadingMore: logsQuery.isFetchingNextPage,

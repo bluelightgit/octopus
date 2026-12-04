@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/spf13/viper"
@@ -100,6 +101,7 @@ func TestS3AndExternalDatabaseLoadFromEnvironmentWithoutCreatingConfig(t *testin
 	})
 	t.Chdir(t.TempDir())
 	t.Setenv("OCTOPUS_DATABASE_TYPE", "postgres")
+	t.Setenv("OCTOPUS_SERVER_TRUSTED_PROXIES", "192.0.2.10,2001:db8::/64")
 	t.Setenv("OCTOPUS_RELAY_BODY_STORAGE_BACKEND", "s3")
 	t.Setenv("OCTOPUS_RELAY_BODY_STORAGE_S3_BUCKET", "test-bucket")
 	t.Setenv("OCTOPUS_RELAY_BODY_STORAGE_S3_ENDPOINT", "http://127.0.0.1:9000")
@@ -112,6 +114,9 @@ func TestS3AndExternalDatabaseLoadFromEnvironmentWithoutCreatingConfig(t *testin
 	if AppConfig.Database.Type != "postgres" || storage.Backend != "s3" ||
 		storage.S3.Bucket != "test-bucket" || storage.S3.Endpoint != "http://127.0.0.1:9000" || !storage.S3.PathStyle {
 		t.Fatalf("environment-only configuration failed: DB=%s storage=%+v", AppConfig.Database.Type, storage)
+	}
+	if !slices.Equal(AppConfig.Server.TrustedProxies, []string{"192.0.2.10", "2001:db8::/64"}) {
+		t.Fatalf("trusted proxies were not loaded from the environment: %v", AppConfig.Server.TrustedProxies)
 	}
 	if _, err := os.Stat("data"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("expected no local data directory: %v", err)

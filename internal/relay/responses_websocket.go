@@ -83,6 +83,7 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	}
 	usesImageTool := err == nil && responsesRequestUsesImageTool(firstPayload)
 	metrics := newRelayMetrics(apiKeyID, requestModel, internalRequest, usesImageTool)
+	metrics.ClientIP = c.ClientIP()
 	metrics.setMediaRequest(c.Request, "websocket")
 	metrics.archiveMediaWebSocket()
 	defer metrics.discardBodyCaptures()
@@ -154,6 +155,7 @@ func HandleResponsesWebsocket(c *gin.Context) {
 
 	responsesStateful := buildResponsesStatefulRequestContext(group, apiKeyID, requestModel, internalRequest)
 	if responsesStateful != nil {
+		metrics.SessionTraceID = responsesStateful.SessionTraceID
 		metrics.RecordExecutionTrace(fmt.Sprintf("ws_stateful_route: enabled=%t pinned=%t protection=%s", responsesStateful.Enabled(), responsesStateful.HasPinnedRoute(), responsesStateful.ProtectionReason()))
 	}
 

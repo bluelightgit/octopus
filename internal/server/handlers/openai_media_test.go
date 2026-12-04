@@ -180,7 +180,7 @@ func testOpenAIMediaRoutes(t *testing.T, useS3 bool) {
 	if response := call("/v1/audio/transcriptions", apiKey.APIKey); response.Code != http.StatusTooManyRequests || upstreamCalls.Load() != 1 {
 		t.Fatalf("quota status=%d, provider calls=%d", response.Code, upstreamCalls.Load())
 	}
-	entries, err := op.RelayLogList(ctx, nil, nil, 1, 5)
+	entries, err := op.RelayLogList(ctx, op.RelayLogFilter{}, 0, 1, 5)
 	if err != nil || len(entries) == 0 {
 		t.Fatalf("missing transcription relay entry: %v", err)
 	}
@@ -258,7 +258,7 @@ func testOpenAIMediaRoutes(t *testing.T, useS3 bool) {
 		if response.Code != http.StatusOK {
 			t.Fatalf("transcription after changing setting: HTTP %d %s", response.Code, response.Body)
 		}
-		latest, err := op.RelayLogList(ctx, nil, nil, 1, 1)
+		latest, err := op.RelayLogList(ctx, op.RelayLogFilter{}, 0, 1, 1)
 		if err != nil || len(latest) != 1 || latest[0].ID == entry.ID || !latest[0].MediaBodySummary {
 			t.Fatalf("missing new media summary log: %v", err)
 		}

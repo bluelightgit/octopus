@@ -511,7 +511,20 @@
     },
     "log": {
         "list": {
-            "noMore": "No more logs"
+            "noMore": "No more logs",
+            "empty": "No matching logs",
+            "failed": "Could not load logs. {message}"
+        },
+        "filters": {
+            "label": "Log filters",
+            "session": "Session ID",
+            "clientIP": "Client IP",
+            "channel": "Channel",
+            "channelId": "Channel #{id}",
+            "allChannels": "All channels",
+            "apply": "Filter",
+            "reset": "Reset",
+            "viewSession": "View session"
         },
         "card": {
             "error": "Error",

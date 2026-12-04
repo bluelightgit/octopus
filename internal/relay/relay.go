@@ -111,6 +111,12 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	}
 
 	metrics := newRelayMetrics(apiKeyID, requestModel, internalRequest, usesMedia)
+	metrics.ClientIP = c.ClientIP()
+	if responsesStateful != nil {
+		metrics.SessionTraceID = responsesStateful.SessionTraceID
+	} else if conversationAffinity != nil {
+		metrics.SessionTraceID = conversationAffinity.SessionTraceID
+	}
 	defer metrics.discardBodyCaptures()
 	if usesMedia {
 		metrics.setMediaRequest(c.Request, "http")
@@ -124,7 +130,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	if responsesStateful != nil {
 		metrics.RecordExecutionTrace(fmt.Sprintf("responses_stateful: mode=%s continuation=%t pinned=%t reason=%s", responsesStateful.Mode, responsesStateful.HasContinuationState, responsesStateful.HasPinnedRoute(), responsesStateful.ProtectionReason()))
 	}
-	if conversationAffinity != nil {
+	if conversationAffinity.HasLookupKeys() {
 		metrics.RecordExecutionTrace(fmt.Sprintf("conversation_affinity: mode=%s keys=%d preferred=%t selected=%s", conversationAffinity.Mode, len(conversationAffinity.LookupKeys), conversationAffinity.HasPreferredRoute(), conversationAffinity.SelectedLookupKey))
 	}
 	req := &relayRequest{
@@ -417,6 +423,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 	if fwdErr == nil {
 		// ====== 成功 ======
 		ra.collectResponse()
+		ra.conversationAffinity.rememberSessionResponse(ra.apiKeyID, ra.groupID, ra.requestModel, ra.metrics.InternalResponse)
 		costDelta := ra.metrics.Stats.TotalCost()
 		op.ChannelKeyUpdate(ra.usedKey, costDelta)
 
@@ -431,7 +438,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 		// 熔断器：记录成功
 		balancer.RecordSuccess(ra.channel.ID, ra.usedKey.ID, ra.iter.CircuitModel())
 		// 仅在未启用统一路由亲和时，保留旧的模型级 sticky。
-		if ra.routeAffinityMode != dbmodel.GroupRouteAffinityModeOff && ra.responsesStateful == nil && ra.conversationAffinity == nil {
+		if ra.routeAffinityMode != dbmodel.GroupRouteAffinityModeOff && ra.responsesStateful == nil && !ra.conversationAffinity.HasLookupKeys() {
 			balancer.SetSticky(ra.apiKeyID, ra.requestModel, ra.channel.ID, ra.usedKey.ID, ra.iter.Item().ChannelGrantID)
 		}
 		if ra.responsesStateful != nil {
@@ -446,7 +453,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 				ra.tracef("responses_stateful_bound: lookup_keys=%d channel=%d key_id=%d base_url=%s", len(lookupKeys), ra.channel.ID, ra.usedKey.ID, normalizeAffinityBaseURL(ra.selectedBaseURL))
 			}
 		}
-		if ra.conversationAffinity != nil && len(ra.conversationAffinity.LookupKeys) > 0 {
+		if ra.conversationAffinity.HasLookupKeys() {
 			rememberConversationAffinityRoute(ra.apiKeyID, ra.conversationAffinity.LookupKeys, affinityRoute{
 				ChannelID:      ra.channel.ID,
 				ChannelKeyID:   ra.usedKey.ID,

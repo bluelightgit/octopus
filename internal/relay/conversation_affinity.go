@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -18,6 +19,13 @@ type conversationAffinityRequestContext struct {
 	LookupKeys        []string
 	SelectedLookupKey string
 	PreferredRoute    *affinityRoute
+	SessionTraceID    string
+	envelope          canonicalConversationEnvelope
+	ttl               time.Duration
+}
+
+func (c *conversationAffinityRequestContext) HasLookupKeys() bool {
+	return c != nil && len(c.LookupKeys) > 0
 }
 
 func (c *conversationAffinityRequestContext) HasPreferredRoute() bool {
@@ -108,18 +116,53 @@ func buildConversationAffinityRequestContext(group dbmodel.Group, apiKeyID int, 
 		return nil
 	}
 
-	lookupKeys := buildConversationAffinityKeys(group.ID, requestModel, req)
-	if len(lookupKeys) == 0 {
+	envelope, messages := buildConversationAffinityEnvelope(req)
+	if len(messages) == 0 {
 		return nil
 	}
+	envelope.Messages = messages
+	lookupKeys := buildConversationAffinityKeys(group.ID, requestModel, envelope)
 
 	ttl := time.Duration(group.SessionKeepTime) * time.Second
 	preferredRoute, selectedLookupKey := getConversationAffinityRoute(apiKeyID, lookupKeys, ttl)
+	sessionTraceID := sessionTraces.lookup(apiKeyID, lookupKeys, ttl)
+	if sessionTraceID == "" {
+		sessionTraceID = strings.ToLower(rand.Text())
+	}
 	return &conversationAffinityRequestContext{
 		Mode:              mode,
 		LookupKeys:        lookupKeys,
 		SelectedLookupKey: selectedLookupKey,
 		PreferredRoute:    preferredRoute,
+		SessionTraceID:    sessionTraceID,
+		envelope:          envelope,
+		ttl:               ttl,
+	}
+}
+
+func (c *conversationAffinityRequestContext) rememberSessionResponse(apiKeyID, groupID int, requestModel string, response *transformerModel.InternalLLMResponse) {
+	if c == nil || c.SessionTraceID == "" || response == nil {
+		return
+	}
+	for _, choice := range response.Choices {
+		if choice.Message == nil {
+			continue
+		}
+		message := *choice.Message
+		if message.Role == "" {
+			message.Role = "assistant"
+		}
+		canonical := canonicalizeConversationMessages([]transformerModel.Message{message})
+		if len(canonical) == 0 || canonical[0].Role != "assistant" {
+			continue
+		}
+		// Only match a completed exchange. A repeated initial prompt alone is ambiguous.
+		envelope := c.envelope
+		messages := envelope.Messages
+		envelope.Messages = append(messages[:len(messages):len(messages)], canonical[0])
+		if key := conversationAffinityKey(groupID, requestModel, envelope); key != "" {
+			sessionTraces.remember(apiKeyID, key, c.SessionTraceID, c.ttl)
+		}
 	}
 }
 
@@ -132,12 +175,8 @@ func supportsConversationPrefixAffinity(format transformerModel.APIFormat) bool 
 	}
 }
 
-func buildConversationAffinityKeys(groupID int, requestModel string, req *transformerModel.InternalLLMRequest) []string {
-	envelope, prefixes := buildConversationAffinityEnvelope(req)
-	if len(prefixes) == 0 {
-		return nil
-	}
-
+func buildConversationAffinityKeys(groupID int, requestModel string, envelope canonicalConversationEnvelope) []string {
+	prefixes := envelope.Messages
 	substantiveCounts := make([]int, len(prefixes))
 	count := 0
 	for i, message := range prefixes {
@@ -156,21 +195,20 @@ func buildConversationAffinityKeys(groupID int, requestModel string, req *transf
 			continue
 		}
 		envelope.Messages = prefixes[:i]
-		payload, err := json.Marshal(envelope)
-		if err != nil || len(payload) == 0 {
-			continue
+		if key := conversationAffinityKey(groupID, requestModel, envelope); key != "" {
+			lookupKeys = append(lookupKeys, key)
 		}
-		digest := sha256.Sum256(payload)
-		lookupKeys = append(lookupKeys, fmt.Sprintf(
-			"group=%d|model=%s|format=%s|prefix=%d|sha=%s",
-			groupID,
-			requestModel,
-			req.RawAPIFormat,
-			i,
-			hex.EncodeToString(digest[:]),
-		))
 	}
 	return compactStrings(lookupKeys)
+}
+
+func conversationAffinityKey(groupID int, requestModel string, envelope canonicalConversationEnvelope) string {
+	payload, err := json.Marshal(envelope)
+	if err != nil {
+		return ""
+	}
+	digest := sha256.Sum256(payload)
+	return fmt.Sprintf("group=%d|model=%s|format=%s|prefix=%d|sha=%s", groupID, requestModel, envelope.Format, len(envelope.Messages), hex.EncodeToString(digest[:]))
 }
 
 func buildConversationAffinityEnvelope(req *transformerModel.InternalLLMRequest) (canonicalConversationEnvelope, []canonicalConversationMessage) {
