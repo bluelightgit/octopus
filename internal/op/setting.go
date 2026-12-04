@@ -4,23 +4,42 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"sync"
 
+	"github.com/bluelightgit/octopus/internal/conf"
 	"github.com/bluelightgit/octopus/internal/db"
 	"github.com/bluelightgit/octopus/internal/model"
 	"github.com/bluelightgit/octopus/internal/utils/cache"
 )
 
 var settingCache = cache.New[model.SettingKey, string](16)
+var settingWriteLock sync.Mutex
 
 func SettingList(ctx context.Context) ([]model.Setting, error) {
-	settings := make([]model.Setting, 0, settingCache.Len())
-	for key, value := range settingCache.GetAll() {
+	values := settingCache.GetAll()
+	mediaKey := model.SettingKeyRelayLogCaptureMedia
+	values[mediaKey] = strconv.FormatBool(resolveRelayLogCaptureMedia(values[mediaKey]))
+
+	settings := make([]model.Setting, 0, len(values))
+	for key, value := range values {
 		settings = append(settings, model.Setting{
 			Key:   key,
 			Value: value,
 		})
 	}
 	return settings, nil
+}
+
+func RelayLogCaptureMediaEnabled() bool {
+	value, _ := settingCache.Get(model.SettingKeyRelayLogCaptureMedia)
+	return resolveRelayLogCaptureMedia(value)
+}
+
+func resolveRelayLogCaptureMedia(value string) bool {
+	if value == "" {
+		return conf.AppConfig.RelayBodyStorage.CaptureMedia
+	}
+	return value == "true"
 }
 
 func SettingGetString(key model.SettingKey) (string, error) {
@@ -32,6 +51,9 @@ func SettingGetString(key model.SettingKey) (string, error) {
 }
 
 func SettingSetString(key model.SettingKey, value string) error {
+	settingWriteLock.Lock()
+	defer settingWriteLock.Unlock()
+
 	valueCache, ok := settingCache.Get(key)
 	if !ok {
 		return fmt.Errorf("setting not found")
@@ -67,6 +89,9 @@ func SettingGetBool(key model.SettingKey) (bool, error) {
 }
 
 func SettingSetInt(key model.SettingKey, value int) error {
+	settingWriteLock.Lock()
+	defer settingWriteLock.Unlock()
+
 	valueCache, ok := settingCache.Get(key)
 	if !ok {
 		return fmt.Errorf("setting not found")
@@ -90,6 +115,9 @@ func SettingSetInt(key model.SettingKey, value int) error {
 }
 
 func settingRefreshCache(ctx context.Context) error {
+	settingWriteLock.Lock()
+	defer settingWriteLock.Unlock()
+
 	db := db.GetDB().WithContext(ctx)
 
 	var settings []model.Setting

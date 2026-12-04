@@ -381,6 +381,11 @@
             "enabled": {
                 "label": "啟用歷史日誌"
             },
+            "captureMedia": {
+                "label": "擷取媒體原文",
+                "description": "封存生圖、語音等請求和回應的原文。需啟用正文儲存，原文隨日誌清理。",
+                "saveFailed": "儲存媒體原文設定失敗"
+            },
             "keepPeriod": {
                 "label": "日誌保存天數",
                 "placeholder": "請輸入天數"

@@ -8,22 +8,26 @@ import (
 
 	"github.com/bluelightgit/octopus/internal/body"
 	"github.com/bluelightgit/octopus/internal/conf"
+	"github.com/bluelightgit/octopus/internal/op"
 	"github.com/gin-gonic/gin"
 )
 
-func newMediaArchive() *body.Capture {
-	storage := conf.AppConfig.RelayBodyStorage
-	if !storage.Enabled || !storage.CaptureMedia {
+func mediaArchiveEnabled() bool {
+	return conf.AppConfig.RelayBodyStorage.Enabled && op.RelayLogCaptureMediaEnabled()
+}
+
+func newMediaArchive(enabled bool) *body.Capture {
+	if !enabled {
 		return nil
 	}
-	config := storage.BodyConfig()
+	config := conf.AppConfig.RelayBodyStorage.BodyConfig()
 	config.ExternalOnly = true
 	return body.NewCapture(config)
 }
 
-func (m *RelayMetrics) archiveMediaHTTP(c *gin.Context, request *body.Capture) {
+func (m *RelayMetrics) archiveMediaHTTP(c *gin.Context, request *body.Capture, enabled bool) {
 	m.mediaRequestArchive = request
-	m.mediaResponseArchive = newMediaArchive()
+	m.mediaResponseArchive = newMediaArchive(enabled)
 	if m.mediaResponseArchive != nil {
 		c.Writer = mediaArchiveResponseWriter{ResponseWriter: c.Writer, archive: m.mediaResponseArchive}
 	}
@@ -36,8 +40,9 @@ func (m *RelayMetrics) archiveMediaHTTP(c *gin.Context, request *body.Capture) {
 }
 
 func (m *RelayMetrics) archiveMediaWebSocket() {
-	m.mediaRequestArchive = newMediaArchive()
-	m.mediaResponseArchive = newMediaArchive()
+	enabled := mediaArchiveEnabled()
+	m.mediaRequestArchive = newMediaArchive(enabled)
+	m.mediaResponseArchive = newMediaArchive(enabled)
 }
 
 func (m *RelayMetrics) discardBodyCaptures() {

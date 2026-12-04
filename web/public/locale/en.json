@@ -381,6 +381,11 @@
             "enabled": {
                 "label": "Enable History Logs"
             },
+            "captureMedia": {
+                "label": "Capture original media bodies",
+                "description": "Archive original image and audio request and response bodies. Requires body storage. Archives follow log retention.",
+                "saveFailed": "Could not save the media capture setting"
+            },
             "keepPeriod": {
                 "label": "Log Retention (days)",
                 "placeholder": "Enter days"

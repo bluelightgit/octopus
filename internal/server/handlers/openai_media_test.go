@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -215,6 +216,62 @@ func testOpenAIMediaRoutes(t *testing.T, useS3 bool) {
 			t.Fatalf("%s archive mismatch: HTTP %d bytes=%d want=%d type=%q", want.kind, download.Code, download.Body.Len(), len(want.body), download.Header().Get("X-Original-Content-Type"))
 		}
 	}
+	listRequest := httptest.NewRequest(http.MethodGet, "/api/v1/setting/list", nil)
+	listRequest.Header.Set("Authorization", "Bearer "+token)
+	listResponse := httptest.NewRecorder()
+	engine.ServeHTTP(listResponse, listRequest)
+	var settings struct {
+		Data []model.Setting `json:"data"`
+	}
+	if err := json.Unmarshal(listResponse.Body.Bytes(), &settings); listResponse.Code != http.StatusOK || err != nil {
+		t.Fatalf("list settings: HTTP %d, err=%v", listResponse.Code, err)
+	}
+	var inherited string
+	for _, setting := range settings.Data {
+		if setting.Key == model.SettingKeyRelayLogCaptureMedia {
+			inherited = setting.Value
+		}
+	}
+	if inherited != "true" {
+		t.Fatalf("settings should show the initial config value, got %q", inherited)
+	}
+
+	limit = 3
+	if err := op.APIKeyUpdate(&apiKey, ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, enabled := range []bool{false, true} {
+		// The explicit database setting takes precedence over the startup value.
+		conf.AppConfig.RelayBodyStorage.CaptureMedia = !enabled
+		update := httptest.NewRequest(http.MethodPost, "/api/v1/setting/set", strings.NewReader(
+			fmt.Sprintf(`{"key":"relay_log_capture_media","value":"%t"}`, enabled),
+		))
+		update.Header.Set("Authorization", "Bearer "+token)
+		update.Header.Set("Content-Type", "application/json")
+		result := httptest.NewRecorder()
+		engine.ServeHTTP(result, update)
+		if result.Code != http.StatusOK {
+			t.Fatalf("set media capture: HTTP %d %s", result.Code, result.Body)
+		}
+
+		response := call("/v1/audio/transcriptions", apiKey.APIKey)
+		if response.Code != http.StatusOK {
+			t.Fatalf("transcription after changing setting: HTTP %d %s", response.Code, response.Body)
+		}
+		latest, err := op.RelayLogList(ctx, nil, nil, 1, 1)
+		if err != nil || len(latest) != 1 || latest[0].ID == entry.ID || !latest[0].MediaBodySummary {
+			t.Fatalf("missing new media summary log: %v", err)
+		}
+		if (latest[0].RequestBodyRef != "") != enabled || (latest[0].ResponseBodyRef != "") != enabled {
+			t.Fatalf("unexpected request or response archive with media capture set to %t", enabled)
+		}
+
+		var saved model.Setting
+		if err := db.GetDB().First(&saved, "key = ?", model.SettingKeyRelayLogCaptureMedia).Error; err != nil || saved.Value != fmt.Sprint(enabled) {
+			t.Fatalf("media capture setting was not persisted: value=%q err=%v", saved.Value, err)
+		}
+	}
+
 	if useS3 {
 		assertNoS3Staging(t, objects)
 		files, err := os.ReadDir(conf.AppConfig.RelayBodyStorage.Directory)

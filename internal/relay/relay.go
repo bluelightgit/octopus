@@ -115,9 +115,10 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	if usesMedia {
 		metrics.setMediaRequest(c.Request, "http")
 		metrics.summarizeMediaLLMRequest(internalRequest)
-		archive := newMediaArchive()
+		captureMedia := mediaArchiveEnabled()
+		archive := newMediaArchive(captureMedia)
 		_ = archive.Write(internalRequest.RawRequest)
-		metrics.archiveMediaHTTP(c, archive)
+		metrics.archiveMediaHTTP(c, archive, captureMedia)
 	}
 	metrics.RecordExecutionTrace(fmt.Sprintf("request: raw_api=%s stream=%t raw_only=%t protocol_plan=%s", internalRequest.RawAPIFormat, internalRequest.Stream != nil && *internalRequest.Stream, internalRequest.RawOnly, protocolRoutePlanSummary(protocolPlan)))
 	if responsesStateful != nil {

@@ -381,6 +381,11 @@
             "enabled": {
                 "label": "启用历史日志"
             },
+            "captureMedia": {
+                "label": "采集媒体原文",
+                "description": "归档生图、语音等请求和响应的原文。需启用正文存储，原文随日志清理。",
+                "saveFailed": "保存媒体原文设置失败"
+            },
             "keepPeriod": {
                 "label": "日志保存天数",
                 "placeholder": "请输入天数"

@@ -49,7 +49,8 @@ func HandleOpenAIMedia(protocol outbound.OutboundType, c *gin.Context) {
 		resp.Error(c, http.StatusUnsupportedMediaType, "unsupported media request content type")
 		return
 	}
-	archive := newMediaArchive()
+	captureMedia := mediaArchiveEnabled()
+	archive := newMediaArchive(captureMedia)
 	defer archive.Discard()
 	if archive != nil {
 		original := c.Request.Body
@@ -83,10 +84,10 @@ func HandleOpenAIMedia(protocol outbound.OutboundType, c *gin.Context) {
 	if !ok {
 		return
 	}
-	forwardOpenAIMedia(c, endpoint, group, body, protocol, archive)
+	forwardOpenAIMedia(c, endpoint, group, body, protocol, archive, captureMedia)
 }
 
-func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmodel.Group, body mediaBody, protocol outbound.OutboundType, archive *bodystore.Capture) {
+func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmodel.Group, body mediaBody, protocol outbound.OutboundType, archive *bodystore.Capture, captureMedia bool) {
 	ctx := c.Request.Context()
 	if relayNonStreamTimeout > 0 {
 		var cancel context.CancelFunc
@@ -105,7 +106,7 @@ func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmo
 	}
 	metrics := newRelayMetrics(apiKeyID, body.model, nil, true)
 	metrics.setMediaRequest(c.Request, "http")
-	metrics.archiveMediaHTTP(c, archive)
+	metrics.archiveMediaHTTP(c, archive, captureMedia)
 	defer metrics.discardBodyCaptures()
 	body.summarize(&metrics.mediaRequest)
 	metrics.RecordExecutionTrace(fmt.Sprintf("media_request: endpoint=%s content_length=%d", endpoint.path, c.Request.ContentLength))

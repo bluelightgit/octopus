@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useRef } from 'react';
 import { useTranslations } from 'next-intl';
-import { ScrollText, Calendar, Trash2 } from 'lucide-react';
+import { ScrollText, Calendar, FileArchive, Trash2 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
@@ -14,10 +14,13 @@ export function SettingLog() {
     const t = useTranslations('setting');
     const { data: settings } = useSettingList();
     const setSetting = useSetSetting();
+    const setCaptureMediaSetting = useSetSetting();
     const clearLogs = useClearLogs();
 
     const [enabled, setEnabled] = useState(true);
     const [keepPeriod, setKeepPeriod] = useState('7');
+    const [captureMedia, setCaptureMedia] = useState(false);
+    const mediaSetting = settings?.find(s => s.key === SettingKey.RelayLogCaptureMedia);
     const [isClearing, setIsClearing] = useState(false);
 
     const initialEnabled = useRef(true);
@@ -38,6 +41,27 @@ export function SettingLog() {
             }
         }
     }, [settings]);
+
+    useEffect(() => {
+        if (mediaSetting) {
+            const value = mediaSetting.value === 'true';
+            queueMicrotask(() => setCaptureMedia(value));
+        }
+    }, [mediaSetting]);
+
+    const handleCaptureMediaChange = (checked: boolean) => {
+        setCaptureMedia(checked);
+        setCaptureMediaSetting.mutate(
+            { key: SettingKey.RelayLogCaptureMedia, value: String(checked) },
+            {
+                onSuccess: () => toast.success(t('saved')),
+                onError: () => {
+                    setCaptureMedia(captureMedia);
+                    toast.error(t('log.captureMedia.saveFailed'));
+                }
+            }
+        );
+    };
 
     const handleEnabledChange = (checked: boolean) => {
         setEnabled(checked);
@@ -113,6 +137,27 @@ export function SettingLog() {
                     placeholder={t('log.keepPeriod.placeholder')}
                     className="w-48 rounded-xl"
                     disabled={!enabled}
+                />
+            </div>
+
+            <div className="flex items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                    <FileArchive className="h-5 w-5 shrink-0 text-muted-foreground" />
+                    <div>
+                        <label htmlFor="log-capture-media" className="text-sm font-medium">
+                            {t('log.captureMedia.label')}
+                        </label>
+                        <p id="log-capture-media-description" className="mt-1 text-xs text-muted-foreground">
+                            {t('log.captureMedia.description')}
+                        </p>
+                    </div>
+                </div>
+                <Switch
+                    id="log-capture-media"
+                    aria-describedby="log-capture-media-description"
+                    checked={captureMedia}
+                    disabled={!mediaSetting || setCaptureMediaSetting.isPending}
+                    onCheckedChange={handleCaptureMediaChange}
                 />
             </div>
 

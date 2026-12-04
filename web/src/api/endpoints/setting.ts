@@ -42,6 +42,7 @@ export const SettingKey = {
     SyncLLMInterval: 'sync_llm_interval',
     RelayLogKeepEnabled: 'relay_log_keep_enabled',
     RelayLogKeepPeriod: 'relay_log_keep_period',
+    RelayLogCaptureMedia: 'relay_log_capture_media',
     CORSAllowOrigins: 'cors_allow_origins',
     RelayUpstreamHeaderTimeout: 'relay_upstream_header_timeout_ms',
     RelayNonStreamTimeout: 'relay_non_stream_timeout_ms',

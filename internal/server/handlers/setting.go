@@ -111,8 +111,10 @@ func setSetting(c *gin.Context) {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	client.ReloadRuntimeSettings()
-	relay.ReloadRuntimeSettings()
+	if setting.Key != model.SettingKeyRelayLogCaptureMedia {
+		client.ReloadRuntimeSettings()
+		relay.ReloadRuntimeSettings()
+	}
 	switch setting.Key {
 	case model.SettingKeyModelInfoUpdateInterval:
 		hours, err := strconv.Atoi(setting.Value)
