@@ -9,7 +9,7 @@ import JsonView from '@uiw/react-json-view';
 import { githubDarkTheme } from '@uiw/react-json-view/githubDark';
 import { githubLightTheme } from '@uiw/react-json-view/githubLight';
 import { useTheme } from 'next-themes';
-import { fetchRelayLogBody, type RelayLog, type RelayLogBodyKind, type ChannelAttempt } from '@/api/endpoints/log';
+import { fetchRelayLogBody, type RelayLog, type RelayLogBodyKind, type ChannelAttempt, type LogFilters } from '@/api/endpoints/log';
 import { getModelIcon } from '@/lib/model-icons';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -324,7 +324,35 @@ function LogSessionDetails({ log, onFilter }: { log: RelayLog; onFilter: (id: st
     );
 }
 
-export function LogCard({ log, onFilterBySession }: { log: RelayLog; onFilterBySession: (id: string) => void }) {
+function LogFilterValues({ log, onFilter }: { log: RelayLog; onFilter: (filters: LogFilters) => void }) {
+    const t = useTranslations('log.filters');
+    const fields = [
+        { value: log.client_ip, label: 'IP', action: 'filterByIP', filter: { client_ip: log.client_ip } },
+        { value: log.session_trace_id, label: t('session'), action: 'filterBySession', filter: { session_trace_id: log.session_trace_id } },
+    ] as const;
+
+    return (
+        <div className="flex flex-wrap items-start gap-x-4 gap-y-1 pb-3 pl-[4.5rem] pr-4">
+            {fields.map(({ value, label, action, filter }) => value && (
+                <button
+                    key={action}
+                    type="button"
+                    aria-label={t(action, { value })}
+                    title={t(action, { value })}
+                    className="group inline-flex max-w-full min-w-0 items-baseline gap-1.5 rounded-sm text-left text-xs leading-5 text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                    onClick={() => onFilter(filter)}
+                >
+                    <span className="shrink-0">{label}</span>
+                    <code className="min-w-0 break-all text-card-foreground/80 group-hover:text-primary group-hover:underline group-focus-visible:text-primary">
+                        {value}
+                    </code>
+                </button>
+            ))}
+        </div>
+    );
+}
+
+export function LogCard({ log, onFilter }: { log: RelayLog; onFilter: (filters: LogFilters) => void }) {
     const t = useTranslations('log.card');
     const { Avatar: ModelAvatar, color: brandColor } = useMemo(
         () => getModelIcon(log.actual_model_name),
@@ -341,6 +369,7 @@ export function LogCard({ log, onFilterBySession }: { log: RelayLog; onFilterByS
     );
 
     const hasError = !!log.error;
+    const hasFilterValues = !!(log.client_ip || log.session_trace_id);
     const hasMultipleAttempts = log.attempts && log.attempts.length > 1;
     const [isDiagnosticExpanded, setIsDiagnosticExpanded] = useState(false);
     const hasStreamDiagnostics =
@@ -357,86 +386,84 @@ export function LogCard({ log, onFilterBySession }: { log: RelayLog; onFilterByS
     return (
         <TooltipProvider>
             <MorphingDialog>
-                <MorphingDialogTrigger
-                    className={cn(
-                        "rounded-3xl border bg-card w-full text-left",
-                        hasError ? "border-destructive/40" : "border-border",
-                    )}
-                >
-                    <div className={cn("p-4 grid grid-cols-[auto_1fr] gap-4", hasError ? "items-start" : "items-center")}>
-                        <ModelAvatar size={40} />
-                        <div className="min-w-0 flex flex-col gap-3">
-                            <div className="flex items-center gap-2 min-w-0 text-sm">
-                                <span className="font-semibold text-card-foreground truncate" title={log.request_model_name}>
-                                    {log.request_model_name}
-                                </span>
-                                <ArrowRight className="size-3.5 shrink-0 text-muted-foreground/50" />
-                                {hasMultipleAttempts ? (
-                                    <RetryBadgeWithTooltip
-                                        channelName={log.channel_name}
-                                        brandColor={brandColor}
-                                        attempts={log.attempts!}
-                                    />
-                                ) : (
-                                    <Badge
-                                        variant="secondary"
-                                        className="shrink-0 text-xs px-1.5 py-0"
-                                        style={{ backgroundColor: `${brandColor}15`, color: brandColor }}
-                                    >
-                                        {log.channel_name}
-                                    </Badge>
-                                )}
-                                <span className="text-muted-foreground truncate" title={log.actual_model_name}>
-                                    {log.actual_model_name}
-                                </span>
-                                {log.attempts?.some(a => a.sticky) && (
-                                    <Pin className="size-3.5 shrink-0 text-amber-500" />
-                                )}
-                            </div>
-                            <div className="grid grid-cols-2 md:grid-cols-7 gap-x-4 gap-y-2 text-xs tabular-nums text-muted-foreground">
-                                <div className="flex items-center gap-1.5">
-                                    <Clock className="size-3.5 shrink-0" style={{ color: brandColor }} />
-                                    <span>{formatTime(log.time)}</span>
+                <div className={cn("rounded-3xl border bg-card", hasError ? "border-destructive/40" : "border-border")}>
+                    <MorphingDialogTrigger className="w-full rounded-3xl text-left focus-visible:outline-2 focus-visible:outline-ring">
+                        <div className={cn("p-4 grid grid-cols-[auto_1fr] gap-4", hasError ? "items-start" : "items-center", hasFilterValues && "pb-2")}>
+                            <ModelAvatar size={40} />
+                            <div className="min-w-0 flex flex-col gap-3">
+                                <div className="flex items-center gap-2 min-w-0 text-sm">
+                                    <span className="font-semibold text-card-foreground truncate" title={log.request_model_name}>
+                                        {log.request_model_name}
+                                    </span>
+                                    <ArrowRight className="size-3.5 shrink-0 text-muted-foreground/50" />
+                                    {hasMultipleAttempts ? (
+                                        <RetryBadgeWithTooltip
+                                            channelName={log.channel_name}
+                                            brandColor={brandColor}
+                                            attempts={log.attempts!}
+                                        />
+                                    ) : (
+                                        <Badge
+                                            variant="secondary"
+                                            className="shrink-0 text-xs px-1.5 py-0"
+                                            style={{ backgroundColor: `${brandColor}15`, color: brandColor }}
+                                        >
+                                            {log.channel_name}
+                                        </Badge>
+                                    )}
+                                    <span className="text-muted-foreground truncate" title={log.actual_model_name}>
+                                        {log.actual_model_name}
+                                    </span>
+                                    {log.attempts?.some(a => a.sticky) && (
+                                        <Pin className="size-3.5 shrink-0 text-amber-500" />
+                                    )}
                                 </div>
-                                {requestAPIKeyName && (
+                                <div className="grid grid-cols-2 md:grid-cols-7 gap-x-4 gap-y-2 text-xs tabular-nums text-muted-foreground">
                                     <div className="flex items-center gap-1.5">
-                                        <KeyRound className="size-3.5 shrink-0 text-orange-500" />
-                                        <span className="truncate" title={requestAPIKeyName}>
-                                            {requestAPIKeyName}
+                                        <Clock className="size-3.5 shrink-0" style={{ color: brandColor }} />
+                                        <span>{formatTime(log.time)}</span>
+                                    </div>
+                                    {requestAPIKeyName && (
+                                        <div className="flex items-center gap-1.5">
+                                            <KeyRound className="size-3.5 shrink-0 text-orange-500" />
+                                            <span className="truncate" title={requestAPIKeyName}>
+                                                {requestAPIKeyName}
+                                            </span>
+                                        </div>
+                                    )}
+                                    <div className="flex items-center gap-1.5">
+                                        <Zap className="size-3.5 shrink-0 text-amber-500" />
+                                        <span>{t('firstToken')} {formatDuration(log.ftut)}</span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        <Cpu className="size-3.5 shrink-0 text-blue-500" />
+                                        <span>{t('totalTime')} {formatDuration(log.use_time)}</span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        <ArrowDownToLine className="size-3.5 shrink-0 text-green-500" />
+                                        <span>{t('input')} {log.input_tokens.toLocaleString()}</span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        <ArrowUpFromLine className="size-3.5 shrink-0 text-purple-500" />
+                                        <span>{t('output')} {log.output_tokens.toLocaleString()}</span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        <DollarSign className="size-3.5 shrink-0 text-emerald-500" />
+                                        <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                                            {t('cost')} {Number(log.cost).toFixed(6)}
                                         </span>
                                     </div>
+                                </div>
+                                {hasError && (
+                                    <div className="p-2.5 rounded-xl bg-destructive/10 border border-destructive/20 overflow-hidden">
+                                        <p className="text-xs text-destructive line-clamp-2">{log.error}</p>
+                                    </div>
                                 )}
-                                <div className="flex items-center gap-1.5">
-                                    <Zap className="size-3.5 shrink-0 text-amber-500" />
-                                    <span>{t('firstToken')} {formatDuration(log.ftut)}</span>
-                                </div>
-                                <div className="flex items-center gap-1.5">
-                                    <Cpu className="size-3.5 shrink-0 text-blue-500" />
-                                    <span>{t('totalTime')} {formatDuration(log.use_time)}</span>
-                                </div>
-                                <div className="flex items-center gap-1.5">
-                                    <ArrowDownToLine className="size-3.5 shrink-0 text-green-500" />
-                                    <span>{t('input')} {log.input_tokens.toLocaleString()}</span>
-                                </div>
-                                <div className="flex items-center gap-1.5">
-                                    <ArrowUpFromLine className="size-3.5 shrink-0 text-purple-500" />
-                                    <span>{t('output')} {log.output_tokens.toLocaleString()}</span>
-                                </div>
-                                <div className="flex items-center gap-1.5">
-                                    <DollarSign className="size-3.5 shrink-0 text-emerald-500" />
-                                    <span className="font-medium text-emerald-600 dark:text-emerald-400">
-                                        {t('cost')} {Number(log.cost).toFixed(6)}
-                                    </span>
-                                </div>
                             </div>
-                            {hasError && (
-                                <div className="p-2.5 rounded-xl bg-destructive/10 border border-destructive/20 overflow-hidden">
-                                    <p className="text-xs text-destructive line-clamp-2">{log.error}</p>
-                                </div>
-                            )}
                         </div>
-                    </div>
-                </MorphingDialogTrigger>
+                    </MorphingDialogTrigger>
+                    {hasFilterValues && <LogFilterValues log={log} onFilter={onFilter} />}
+                </div>
 
                 <MorphingDialogContainer>
                     <MorphingDialogContent className="relative w-[calc(100vw-2rem)] md:w-[80vw] bg-card text-card-foreground px-6 py-4 rounded-3xl h-[calc(100vh-2rem)] flex flex-col overflow-hidden">
@@ -466,7 +493,7 @@ export function LogCard({ log, onFilterBySession }: { log: RelayLog; onFilterByS
                             )}
                         </MorphingDialogTitle>
 
-                        <LogSessionDetails log={log} onFilter={onFilterBySession} />
+                        <LogSessionDetails log={log} onFilter={(id) => onFilter({ session_trace_id: id })} />
 
                         <MorphingDialogDescription className="flex-1 min-h-0">
                             <div className="flex flex-col min-h-0 h-full gap-4">

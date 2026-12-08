@@ -517,6 +517,7 @@
         },
         "filters": {
             "label": "日誌篩選",
+            "activeLabel": "日誌篩選（已啟用 {count} 項）",
             "session": "工作階段 ID",
             "clientIP": "用戶端 IP",
             "channel": "渠道",
@@ -524,7 +525,9 @@
             "allChannels": "全部渠道",
             "apply": "篩選",
             "reset": "重設",
-            "viewSession": "查看同一工作階段"
+            "viewSession": "查看同一工作階段",
+            "filterByIP": "依用戶端 IP {value} 篩選",
+            "filterBySession": "依工作階段 {value} 篩選"
         },
         "card": {
             "error": "錯誤",

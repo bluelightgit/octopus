@@ -517,6 +517,7 @@
         },
         "filters": {
             "label": "Log filters",
+            "activeLabel": "Log filters ({count} active)",
             "session": "Session ID",
             "clientIP": "Client IP",
             "channel": "Channel",
@@ -524,7 +525,9 @@
             "allChannels": "All channels",
             "apply": "Filter",
             "reset": "Reset",
-            "viewSession": "View session"
+            "viewSession": "View session",
+            "filterByIP": "Filter by client IP {value}",
+            "filterBySession": "Filter by session {value}"
         },
         "card": {
             "error": "Error",

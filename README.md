@@ -391,7 +391,7 @@ Manage model pricing information in the system.
 
 ### Log filters
 
-Filter relay logs by session, client IP, or the channel recorded for the request. Open a log and select **View session** to see related requests. Chat Completions and Messages use completed conversation prefixes within the group's session retention window when route affinity is enabled. Responses uses continuation information from the request and upstream response. Log records gain session and IP fields as new requests arrive. Existing rows can be filtered by channel.
+Use the toolbar at the top right of the logs page to combine session, client IP, and channel filters. Select an IP or session ID on a log card to filter by that value. Chat Completions and Messages use completed conversation prefixes within the group's session retention window when route affinity is enabled. Responses uses continuation information from the request and upstream response. Log records gain session and IP fields as new requests arrive. Existing rows can be filtered by channel.
 
 Octopus records the direct peer IP by default. Behind a reverse proxy, set `server.trusted_proxies` to the IP addresses or CIDRs of your proxies to use forwarded client IPs.
 

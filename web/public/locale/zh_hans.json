@@ -517,6 +517,7 @@
         },
         "filters": {
             "label": "日志筛选",
+            "activeLabel": "日志筛选（已启用 {count} 项）",
             "session": "会话 ID",
             "clientIP": "客户端 IP",
             "channel": "渠道",
@@ -524,7 +525,9 @@
             "allChannels": "全部渠道",
             "apply": "筛选",
             "reset": "重置",
-            "viewSession": "查看同会话"
+            "viewSession": "查看同会话",
+            "filterByIP": "按客户端 IP {value} 筛选",
+            "filterBySession": "按会话 {value} 筛选"
         },
         "card": {
             "error": "错误",

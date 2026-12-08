@@ -11,6 +11,7 @@ import { NavBar, useNavStore } from '@/components/modules/navbar';
 import { useTranslations } from 'next-intl'
 import Logo, { LOGO_DRAW_END_MS } from '@/components/modules/logo';
 import { Toolbar } from '@/components/modules/toolbar';
+import { LogToolbarTarget } from '@/components/modules/log/toolbar-target';
 import { ENTRANCE_VARIANTS } from '@/lib/animations/fluid-transitions';
 import { useQueryClient } from '@tanstack/react-query';
 import { CONTENT_MAP } from '@/route';
@@ -30,6 +31,7 @@ export function AppContainer() {
     // Logo 动画完成状态
     const [logoAnimationComplete, setLogoAnimationComplete] = useState(false);
     const [bootstrapComplete, setBootstrapComplete] = useState(false);
+    const [logToolbarTarget, setLogToolbarTarget] = useState<HTMLDivElement | null>(null);
     const bootstrapStartedRef = useRef(false);
 
     // 首屏最早的 server-rendered loader：一旦客户端开始渲染，就淡出移除
@@ -245,26 +247,28 @@ export function AppContainer() {
                             </motion.div>
                         </AnimatePresence>
                     </div>
-                    <div className="ml-auto">
+                    <div className="ml-auto" ref={setLogToolbarTarget}>
                         <Toolbar />
                     </div>
                 </header>
-                <AnimatePresence mode="wait" initial={false}>
-                    <motion.div
-                        key={activeItem}
-                        variants={ENTRANCE_VARIANTS.content}
-                        initial="initial"
-                        animate="animate"
-                        exit={{
-                            opacity: 0,
-                            scale: 0.98,
-                        }}
-                        transition={{ duration: 0.25 }}
-                        className="h-full min-h-0 flex-1"
-                    >
-                        <ContentLoader activeRoute={activeItem} />
-                    </motion.div>
-                </AnimatePresence>
+                <LogToolbarTarget.Provider value={activeItem === 'log' ? logToolbarTarget : null}>
+                    <AnimatePresence mode="wait" initial={false}>
+                        <motion.div
+                            key={activeItem}
+                            variants={ENTRANCE_VARIANTS.content}
+                            initial="initial"
+                            animate="animate"
+                            exit={{
+                                opacity: 0,
+                                scale: 0.98,
+                            }}
+                            transition={{ duration: 0.25 }}
+                            className="h-full min-h-0 flex-1"
+                        >
+                            <ContentLoader activeRoute={activeItem} />
+                        </motion.div>
+                    </AnimatePresence>
+                </LogToolbarTarget.Provider>
             </main>
         </motion.div>
     );
