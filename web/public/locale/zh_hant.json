@@ -541,7 +541,14 @@
             "reset": "重設",
             "viewSession": "查看同一工作階段",
             "filterByIP": "依用戶端 IP {value} 篩選",
-            "filterBySession": "依工作階段 {value} 篩選"
+            "filterBySession": "依工作階段 {value} 篩選",
+            "model": "模型或群組",
+            "key_name": "金鑰名稱",
+            "protocol": "協定",
+            "outcome": "結果",
+            "any": "全部",
+            "filterByProtocol": "依協定 {value} 篩選",
+            "filterByOutcome": "依結果 {value} 篩選"
         },
         "card": {
             "error": "錯誤",

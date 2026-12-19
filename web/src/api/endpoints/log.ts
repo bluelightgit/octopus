@@ -27,6 +27,8 @@ export interface ChannelAttempt {
  * 日志数据
  */
 export interface RelayLog {
+    protocol?: string;
+    outcome?: string;
     id: number;
     time: number;                // 时间戳
     request_model_name: string;  // 请求模型名称
@@ -81,6 +83,10 @@ export function fetchRelayLogBody(id: number, kind: RelayLogBodyKind): Promise<R
  * 日志列表查询参数
  */
 export interface LogFilters {
+    protocol?: string;
+    outcome?: string;
+    key_name?: string;
+    model?: string;
     session_trace_id?: string;
     client_ip?: string;
     channel_id?: number;
@@ -198,6 +204,16 @@ export function useLogs(options: { pageSize?: number; filters?: LogFilters } = {
 
     useEffect(() => {
         let cancelled = false;
+        let delay = 1000;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const retry = () => {
+            if (cancelled || timer) return;
+            timer = setTimeout(() => {
+                timer = undefined;
+                void connect();
+            }, delay);
+            delay = Math.min(delay * 2, 30000);
+        };
 
         const connect = async () => {
             try {
@@ -211,6 +227,7 @@ export function useLogs(options: { pageSize?: number; filters?: LogFilters } = {
 
                 eventSource.onopen = () => {
                     if (cancelled) return;
+                    delay = 1000;
                     setIsConnected(true);
                     setError(null);
                     void queryClient.invalidateQueries({ queryKey: logsInfiniteQueryKey(pageSize, filterQuery), exact: true });
@@ -232,11 +249,13 @@ export function useLogs(options: { pageSize?: number; filters?: LogFilters } = {
                     setError(new Error('SSE 连接断开'));
                     eventSource.close();
                     eventSourceRef.current = null;
+                    retry();
                 };
             } catch (e) {
                 if (cancelled) return;
                 setError(e instanceof Error ? e : new Error('获取 stream token 失败'));
                 logger.error('获取 stream token 失败:', e);
+                retry();
             }
         };
 
@@ -244,6 +263,7 @@ export function useLogs(options: { pageSize?: number; filters?: LogFilters } = {
 
         return () => {
             cancelled = true;
+            clearTimeout(timer);
             eventSourceRef.current?.close();
             eventSourceRef.current = null;
             setIsConnected(false);

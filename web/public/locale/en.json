@@ -541,7 +541,14 @@
             "reset": "Reset",
             "viewSession": "View session",
             "filterByIP": "Filter by client IP {value}",
-            "filterBySession": "Filter by session {value}"
+            "filterBySession": "Filter by session {value}",
+            "model": "Model or group",
+            "key_name": "Key name",
+            "protocol": "Protocol",
+            "outcome": "Outcome",
+            "any": "All",
+            "filterByProtocol": "Filter by protocol {value}",
+            "filterByOutcome": "Filter by outcome {value}"
         },
         "card": {
             "error": "Error",

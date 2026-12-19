@@ -20,7 +20,7 @@ export function LogFilterPopover({ filters, logs, onChange }: {
     const { data: channels } = useChannelList();
     const [open, setOpen] = useState(false);
     const [draft, setDraft] = useState(filters);
-    const activeCount = [filters.session_trace_id, filters.client_ip, filters.channel_id].filter(Boolean).length;
+    const activeCount = [filters.session_trace_id, filters.client_ip, filters.channel_id, filters.protocol, filters.outcome, filters.model, filters.key_name].filter(Boolean).length;
     const triggerLabel = activeCount ? t('activeLabel', { count: activeCount }) : t('label');
 
     const channelOptions = useMemo(() => {
@@ -79,9 +79,30 @@ export function LogFilterPopover({ filters, logs, onChange }: {
                 side="bottom"
                 sideOffset={8}
                 aria-label={t('label')}
-                className="w-64 max-w-[calc(100vw-1.5rem)] rounded-2xl border-border/60 bg-card p-3 shadow-xl"
+                className="w-80 max-h-[75dvh] overflow-y-auto max-w-[calc(100vw-1.5rem)] rounded-2xl border-border/60 bg-card p-3 shadow-xl"
             >
                 <form className="grid gap-3" onSubmit={submit}>
+                    <div className="grid grid-cols-2 gap-2">
+                        {(['model', 'key_name'] as const).map(field => (
+                            <label key={field} className="grid gap-1.5 text-xs font-medium text-muted-foreground">
+                                {t(field)}
+                                <Input className="h-8 text-sm" value={draft[field] ?? ''}
+                                    onChange={e => setDraft({ ...draft, [field]: e.target.value || undefined })} />
+                            </label>
+                        ))}
+                        {(['protocol', 'outcome'] as const).map(field => (
+                            <label key={field} className="grid gap-1.5 text-xs font-medium text-muted-foreground">
+                                {t(field)}
+                                <select className="h-8 rounded-lg border bg-card px-2 min-w-0" value={draft[field] ?? ''}
+                                    onChange={e => setDraft({ ...draft, [field]: e.target.value || undefined })}>
+                                    <option value="">{t('any')}</option>
+                                    {(field === 'protocol' ? ['http', 'sse', 'websocket'] :
+                                        ['completed','failed','cancelled','incomplete','timeout','client_disconnected','upstream_disconnected'])
+                                        .map(v => <option key={v} value={v}>{v}</option>)}
+                                </select>
+                            </label>
+                        ))}
+                    </div>
                     <div className="grid gap-1.5">
                         <label htmlFor="log-session" className="text-xs font-medium text-muted-foreground">{t('session')}</label>
                         <Input

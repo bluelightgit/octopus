@@ -327,6 +327,8 @@ function LogSessionDetails({ log, onFilter }: { log: RelayLog; onFilter: (id: st
 function LogFilterValues({ log, onFilter }: { log: RelayLog; onFilter: (filters: LogFilters) => void }) {
     const t = useTranslations('log.filters');
     const fields = [
+        { value: log.protocol, label: t('protocol'), action: 'filterByProtocol', filter: { protocol: log.protocol } },
+        { value: log.outcome, label: t('outcome'), action: 'filterByOutcome', filter: { outcome: log.outcome } },
         { value: log.client_ip, label: 'IP', action: 'filterByIP', filter: { client_ip: log.client_ip } },
         { value: log.session_trace_id, label: t('session'), action: 'filterBySession', filter: { session_trace_id: log.session_trace_id } },
     ] as const;
@@ -369,7 +371,7 @@ export function LogCard({ log, onFilter }: { log: RelayLog; onFilter: (filters: 
     );
 
     const hasError = !!log.error;
-    const hasFilterValues = !!(log.client_ip || log.session_trace_id);
+    const hasFilterValues = !!(log.client_ip || log.session_trace_id || log.protocol || log.outcome);
     const hasMultipleAttempts = log.attempts && log.attempts.length > 1;
     const [isDiagnosticExpanded, setIsDiagnosticExpanded] = useState(false);
     const hasStreamDiagnostics =

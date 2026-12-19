@@ -79,7 +79,9 @@ func listLog(c *gin.Context) {
 }
 
 func parseRelayLogFilter(c *gin.Context) (op.RelayLogFilter, error) {
-	filter := op.RelayLogFilter{SessionTraceID: strings.ToLower(strings.TrimSpace(c.Query("session_trace_id")))}
+	filter := op.RelayLogFilter{
+		Model: strings.TrimSpace(c.Query("model")), Key: strings.TrimSpace(c.Query("key_name")),
+		Protocol: strings.TrimSpace(c.Query("protocol")), Outcome: strings.TrimSpace(c.Query("outcome")), SessionTraceID: strings.ToLower(strings.TrimSpace(c.Query("session_trace_id")))}
 	if len(filter.SessionTraceID) > 36 {
 		return filter, errors.New("invalid session trace ID")
 	}

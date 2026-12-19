@@ -432,17 +432,22 @@ func sqliteIncrementalVacuumIfNeeded(ctx context.Context) error {
 }
 
 type RelayLogFilter struct {
-	StartTime, EndTime *int
-	SessionTraceID     string
-	ClientIP           string
-	ChannelID          int
+	Model, Key, Protocol, Outcome string
+	StartTime, EndTime            *int
+	SessionTraceID                string
+	ClientIP                      string
+	ChannelID                     int
 }
 
 func (f RelayLogFilter) Matches(log model.RelayLog) bool {
 	return (f.StartTime == nil || f.EndTime == nil || log.Time >= int64(*f.StartTime) && log.Time <= int64(*f.EndTime)) &&
 		(f.SessionTraceID == "" || log.SessionTraceID == f.SessionTraceID) &&
 		(f.ClientIP == "" || log.ClientIP == f.ClientIP) &&
-		(f.ChannelID == 0 || log.ChannelId == f.ChannelID)
+		(f.ChannelID == 0 || log.ChannelId == f.ChannelID) &&
+		(f.Model == "" || log.ActualModelName == f.Model || log.RequestModelName == f.Model) &&
+		(f.Key == "" || log.RequestAPIKeyName == f.Key) &&
+		(f.Protocol == "" || log.Protocol == f.Protocol) &&
+		(f.Outcome == "" || log.Outcome == f.Outcome)
 }
 
 // RelayLogList applies the same filters to in-memory and persisted logs. A
@@ -506,6 +511,18 @@ func RelayLogList(ctx context.Context, filter RelayLogFilter, beforeID int64, pa
 			}
 			if filter.ClientIP != "" {
 				query = query.Where("client_ip = ?", filter.ClientIP)
+			}
+			if filter.Model != "" {
+				query = query.Where("(actual_model_name = ? OR request_model_name = ?)", filter.Model, filter.Model)
+			}
+			if filter.Key != "" {
+				query = query.Where("request_api_key_name = ?", filter.Key)
+			}
+			if filter.Protocol != "" {
+				query = query.Where("protocol = ?", filter.Protocol)
+			}
+			if filter.Outcome != "" {
+				query = query.Where("outcome = ?", filter.Outcome)
 			}
 			if filter.ChannelID > 0 {
 				query = query.Where("channel_id = ?", filter.ChannelID)
