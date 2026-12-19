@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"github.com/bluelightgit/octopus/internal/relay"
 	"time"
 
 	"github.com/bluelightgit/octopus/internal/conf"
@@ -24,6 +25,11 @@ const (
 
 func Init() {
 	registerRelayLogTask()
+	Register("route_cleanup", time.Hour, false, func() {
+		if err := relay.CleanupRoutes(context.Background(), time.Now()); err != nil {
+			log.Warnf("route cleanup: %v", err)
+		}
+	})
 
 	priceUpdateIntervalHours, err := op.SettingGetInt(model.SettingKeyModelInfoUpdateInterval)
 	if err != nil {
