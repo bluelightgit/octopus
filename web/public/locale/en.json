@@ -250,7 +250,15 @@
                 "cancel": "Cancel",
                 "create": "Create",
                 "save": "Save",
-                "confirm": "Confirm"
+                "confirm": "Confirm",
+                "max_concurrent": "Concurrent generations",
+                "max_sockets": "WebSocket connections",
+                "daily_budget": "Daily budget ($)",
+                "monthly_budget": "Monthly budget ($)",
+                "rpm": "Requests per minute",
+                "tpm": "Tokens per minute",
+                "limits": "Capacity and budgets",
+                "limitNote": "0 means unlimited. Concurrency and per-minute limits apply per instance. Budgets use UTC. Token and cost limits apply to subsequent requests after settlement. Unpriced usage is excluded."
             },
             "stats": {
                 "noData": "No statistics available",

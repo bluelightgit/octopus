@@ -141,6 +141,9 @@ func (t *wsTurns) observe(kind int, p []byte) {
 func (t *wsTurns) settle(tr *wsTurn, outcome string) {
 	defer tr.release()
 	s, m := t.session, tr.m
+	if m.releaseGeneration != nil {
+		defer m.releaseGeneration()
+	}
 	m.Outcome = outcome
 	if s.channel == nil {
 		return

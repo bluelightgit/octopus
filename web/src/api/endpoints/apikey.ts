@@ -15,6 +15,12 @@ export interface APIKey {
     enabled: boolean;
     expire_at?: number; // Unix 时间戳（秒），不传表示永不过期
     max_cost?: number; // 不传表示无限制
+    max_concurrent?: number;
+    max_sockets?: number;
+    rpm?: number;
+    tpm?: number;
+    daily_budget?: number;
+    monthly_budget?: number;
     media_daily_limit?: number;
     supported_models?: string; // 不传表示支持所有模型
 }

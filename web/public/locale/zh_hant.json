@@ -250,7 +250,15 @@
                 "cancel": "取消",
                 "create": "建立",
                 "save": "儲存",
-                "confirm": "確認"
+                "confirm": "確認",
+                "max_concurrent": "並行生成數",
+                "max_sockets": "WebSocket 連線數",
+                "daily_budget": "每日預算 ($)",
+                "monthly_budget": "每月預算 ($)",
+                "rpm": "每分鐘請求數",
+                "tpm": "每分鐘 Token",
+                "limits": "容量與週期預算",
+                "limitNote": "0 表示不限。並行和每分鐘限額依實例計算。預算依 UTC 結算。Token 和費用結算後限制後續請求，未定價用量不會扣減預算。"
             },
             "stats": {
                 "noData": "暫無統計數據",

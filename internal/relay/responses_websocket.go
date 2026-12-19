@@ -150,6 +150,18 @@ func HandleResponsesWebsocket(c *gin.Context) {
 		metrics.skipBodyCapture.Store(true)
 		return nil
 	}
+	firstKey, err := op.APIKeyGet(apiKeyID, requestContext)
+	if err != nil {
+		writeWebsocketClose(clientConn, websocket.ClosePolicyViolation, "key unavailable")
+		return
+	}
+	release, err := op.AdmitKey(requestContext, firstKey, false)
+	if err != nil {
+		writeWebsocketClose(clientConn, websocket.ClosePolicyViolation, err.Error())
+		return
+	}
+	defer release()
+	metrics.releaseGeneration = release
 	if usesImageTool {
 		if err := validateMedia(); err != nil {
 			metrics.RecordExecutionTrace("ws_reject: media_quota")
@@ -204,6 +216,10 @@ func HandleResponsesWebsocket(c *gin.Context) {
 		if err != nil || !key.Enabled || key.ExpireAt > 0 && key.ExpireAt < time.Now().Unix() || key.SupportedModels != "" && !containsTrimmedString(strings.Split(key.SupportedModels, ","), name) || key.MaxCost > 0 && op.StatsAPIKeyGet(apiKeyID).TotalCost() >= key.MaxCost {
 			return nil, errors.New("key unavailable or quota reached")
 		}
+		release, err := op.AdmitKey(requestContext, key, false)
+		if err != nil {
+			return nil, err
+		}
 		media := responsesRequestUsesImageTool(payload)
 		if media {
 			limit := mediaLimit
@@ -211,12 +227,14 @@ func HandleResponsesWebsocket(c *gin.Context) {
 				limit = *key.MediaDailyLimit
 			}
 			if code, msg := mediaRequestQuotaError(requestContext, apiKeyID, limit, key.MaxCost); code != 0 {
+				release()
 				return nil, errors.New(msg)
 			}
 		}
 		stream := true
 		req := &transformerModel.InternalLLMRequest{Model: name, Stream: &stream, RawAPIFormat: transformerModel.APIFormatOpenAIResponse, RawRequest: body, RawOnly: true}
 		m := newRelayMetrics(apiKeyID, name, req, media)
+		m.releaseGeneration = release
 		m.ClientIP = metrics.ClientIP
 		m.SessionTraceID = metrics.SessionTraceID
 		m.setMediaRequest(c.Request, "websocket")

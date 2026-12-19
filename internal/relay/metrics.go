@@ -37,6 +37,7 @@ var (
 // RelayMetrics 负责最终的日志收集与持久化
 type RelayMetrics struct {
 	live                          *liveEntry
+	releaseGeneration             func()
 	Protocol, Outcome, ResponseID string
 
 	APIKeyID       int
@@ -323,6 +324,9 @@ func (m *RelayMetrics) Save(ctx context.Context, success bool, err error, attemp
 	op.StatsHourlyUpdate(globalStats)
 	op.StatsDailyUpdate(context.Background(), globalStats)
 	op.StatsAPIKeyUpdate(m.APIKeyID, globalStats)
+	if e := op.SettleKey(m.APIKeyID, int(globalStats.InputToken+globalStats.OutputToken), globalStats.TotalCost()); e != nil {
+		log.Errorf("settle budget key=%d: %v", m.APIKeyID, e)
+	}
 	// One logical request may involve several attempts. Charge usage only once.
 	for _, a := range attempts {
 		if a.ChannelID == 0 {

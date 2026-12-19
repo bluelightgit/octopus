@@ -67,10 +67,22 @@ func APIKeyAuth() gin.HandlerFunc {
 			return
 		}
 		statsAPIKey := op.StatsAPIKeyGet(apiKeyObj.ID)
-		if apiKeyObj.MaxCost > 0 && apiKeyObj.MaxCost < statsAPIKey.TotalCost() {
+		path := c.Request.URL.Path
+		socket := path == "/v1/responses" && c.Request.Method == "GET" || path == "/v1/realtime"
+		generation := strings.HasPrefix(path, "/v1/") && c.Request.Method == "POST" && !strings.HasSuffix(path, "/cancel")
+		if (generation || socket) && apiKeyObj.MaxCost > 0 && apiKeyObj.MaxCost <= statsAPIKey.TotalCost() {
 			resp.Error(c, http.StatusUnauthorized, "API key has reached the max cost")
 			c.Abort()
 			return
+		}
+		if generation || socket {
+			release, err := op.AdmitKey(c.Request.Context(), apiKeyObj, socket)
+			if err != nil {
+				resp.Error(c, 429, err.Error())
+				c.Abort()
+				return
+			}
+			defer release()
 		}
 		c.Set("supported_models", apiKeyObj.SupportedModels)
 		c.Set("api_key_id", apiKeyObj.ID)

@@ -91,6 +91,12 @@ function APIKeyForm({ apiKey, isPending, submitLabel, onSubmit, onClose }: APIKe
         enabled: apiKey?.enabled ?? true,
         expire_at: apiKey?.expire_at,
         max_cost: apiKey?.max_cost,
+        max_concurrent: apiKey?.max_concurrent,
+        max_sockets: apiKey?.max_sockets,
+        rpm: apiKey?.rpm,
+        tpm: apiKey?.tpm,
+        daily_budget: apiKey?.daily_budget,
+        monthly_budget: apiKey?.monthly_budget,
         media_daily_limit: apiKey?.media_daily_limit,
         supported_models: apiKey?.supported_models,
     }));
@@ -229,6 +235,20 @@ function APIKeyForm({ apiKey, isPending, submitLabel, onSubmit, onClose }: APIKe
                 </div>
             </div>
 
+            <details className="rounded-xl border p-3 text-xs text-muted-foreground">
+                <summary className="cursor-pointer font-medium text-foreground">{t('apiKey.form.limits')}</summary>
+                <div className="grid grid-cols-2 gap-3 my-3">
+                    {(['max_concurrent', 'max_sockets', 'rpm', 'tpm', 'daily_budget', 'monthly_budget'] as const).map(field => (
+                        <label key={field} className="grid gap-1">
+                            {t('apiKey.form.' + field)}
+                            <Input type="number" min={0} step={field.endsWith('budget') ? 'any' : 1}
+                                placeholder="0" className="h-9 text-sm rounded-xl" disabled={isPending}
+                                value={form[field] || ''} onChange={e => updateForm({ [field]: Number(e.target.value) })} />
+                        </label>
+                    ))}
+                </div>
+                <span>{t('apiKey.form.limitNote')}</span>
+            </details>
             <label className="grid gap-1 text-xs text-muted-foreground">
                 {t('apiKey.form.mediaDailyLimit')}
                 <Input
