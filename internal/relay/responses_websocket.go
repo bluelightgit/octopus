@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bluelightgit/octopus/internal/helper"
@@ -39,6 +40,7 @@ type responsesWebsocketSession struct {
 	maxLifetime        time.Duration
 	responsesStateful  *responsesStatefulRequestContext
 	prepareClientFrame func(int, []byte) ([]byte, error)
+	pending            atomic.Int64
 	iter               *balancer.Iterator
 	span               *balancer.AttemptSpan
 }
@@ -188,6 +190,7 @@ func HandleResponsesWebsocket(c *gin.Context) {
 				RawRequest:   payload,
 			})
 		}
+		session.pending.Add(1)
 		return rewriteResponsesWebsocketCreatePayload(payload, session.upstreamModel), nil
 	}
 
@@ -237,16 +240,13 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	if session.responsesStateful != nil {
 		lookupKeys := session.responsesStateful.AllLookupKeys()
 		if len(lookupKeys) > 0 {
-			rememberResponsesAffinityRoute(apiKeyID, lookupKeys, affinityRoute{
-				ChannelID:      session.channel.ID,
-				ChannelKeyID:   session.usedKey.ID,
-				ChannelGrantID: session.channelGrantID,
-				BaseURL:        session.selectedBaseURL,
-			})
+			rememberResponsesAffinityRoute(apiKeyID, session.responsesStateful.LookupKeys, session.route())
 			metrics.RecordExecutionTrace(fmt.Sprintf("ws_stateful_bound: lookup_keys=%d channel=%d key_id=%d base_url=%s", len(lookupKeys), session.channel.ID, session.usedKey.ID, normalizeAffinityBaseURL(session.selectedBaseURL)))
 		}
 	}
-	metrics.RecordExecutionTrace("ws_proxy_complete: graceful_close")
+	if metrics.TerminalSeen {
+		metrics.RecordExecutionTrace("ws_proxy_complete: graceful_close")
+	}
 	metrics.Save(c.Request.Context(), true, nil, session.iter.Attempts())
 }
 
@@ -483,11 +483,34 @@ func establishResponsesWebsocketSessionWithDialer(ctx context.Context, c *gin.Co
 	return &responsesWebsocketSession{iter: iter}, lastErr
 }
 
+func (session *responsesWebsocketSession) route() affinityRoute {
+	return affinityRoute{
+		ChannelID:      session.channel.ID,
+		ChannelKeyID:   session.usedKey.ID,
+		ChannelGrantID: session.channelGrantID,
+		BaseURL:        session.selectedBaseURL,
+	}
+}
+
 func proxyResponsesWebsocket(clientConn *websocket.Conn, session *responsesWebsocketSession, metrics *RelayMetrics) error {
 	if clientConn == nil || session == nil || session.upstreamConn == nil {
 		return fmt.Errorf("websocket connection is nil")
 	}
-	result := proxyWebsocketFrames(context.Background(), clientConn, session.upstreamConn, session.maxLifetime, session.prepareClientFrame, func(messageType int, payload []byte) {
+	// The first create has already been forwarded. Subsequent creates and
+	// terminal events arrive on different goroutines, sometimes overlapping.
+	session.pending.Store(1)
+	if session.responsesStateful != nil {
+		route := session.route()
+		session.responsesStateful.liveRoute = &route
+	}
+	beforeDelivery := func(messageType int, payload []byte) {
+		// Publish only upstream-observed keys before a client can reuse them,
+		// even if the connection later fails or the next write loses the race.
+		if messageType == websocket.TextMessage && session.responsesStateful != nil && metrics != nil {
+			observeResponsesAffinityFromPayload(session.groupID, metrics.RequestModel, session.responsesStateful, payload)
+		}
+	}
+	result := proxyWebsocketFrames(context.Background(), clientConn, session.upstreamConn, session.maxLifetime, session.prepareClientFrame, beforeDelivery, func(messageType int, payload []byte) {
 		if metrics == nil {
 			return
 		}
@@ -501,11 +524,8 @@ func proxyResponsesWebsocket(clientConn *websocket.Conn, session *responsesWebso
 				metrics.observeMediaJSON(payload)
 			}
 			metrics.RecordUpstreamEventType(eventType)
-			if session.responsesStateful != nil {
-				observeResponsesAffinityFromPayload(session.groupID, metrics.RequestModel, session.responsesStateful, payload)
-			}
 			if isResponsesWebsocketTerminalEvent(eventType) {
-				metrics.MarkTerminalSeen()
+				session.pending.Add(-1)
 			}
 		}
 		now := time.Now()
@@ -513,6 +533,13 @@ func proxyResponsesWebsocket(clientConn *websocket.Conn, session *responsesWebso
 		metrics.RecordClientChunk(now, payload)
 		metrics.SetFirstTokenTime(now)
 	})
+	if metrics != nil {
+		pending := session.pending.Load()
+		metrics.TerminalSeen = pending == 0
+		if pending > 0 {
+			metrics.RecordExecutionTrace(fmt.Sprintf("ws_incomplete: pending=%d source=%s lifetime_reached=%t", pending, result.source, result.lifetimeReached))
+		}
+	}
 	return evaluateResponsesWebsocketProxyResult(result.source, result.err, metrics, result.lifetimeReached)
 }
 
@@ -522,7 +549,7 @@ type websocketProxyResult struct {
 	lifetimeReached bool
 }
 
-func proxyWebsocketFrames(ctx context.Context, clientConn, upstreamConn *websocket.Conn, maxLifetime time.Duration, prepareClientFrame func(int, []byte) ([]byte, error), observeUpstreamFrame func(int, []byte)) websocketProxyResult {
+func proxyWebsocketFrames(ctx context.Context, clientConn, upstreamConn *websocket.Conn, maxLifetime time.Duration, prepareClientFrame func(int, []byte) ([]byte, error), beforeDelivery, observeUpstreamFrame func(int, []byte)) websocketProxyResult {
 
 	applyResponsesWebsocketReadDeadline(clientConn)
 	applyResponsesWebsocketReadDeadline(upstreamConn)
@@ -540,7 +567,12 @@ func proxyWebsocketFrames(ctx context.Context, clientConn, upstreamConn *websock
 		resultCh <- websocketProxyResult{source: "client_to_upstream", err: relayWebsocketMessages(clientConn, upstreamConn, prepareClientFrame, nil)}
 	}()
 	go func() {
-		resultCh <- websocketProxyResult{source: "upstream_to_client", err: relayWebsocketMessages(upstreamConn, clientConn, nil, observeUpstreamFrame)}
+		resultCh <- websocketProxyResult{source: "upstream_to_client", err: relayWebsocketMessages(upstreamConn, clientConn, func(kind int, data []byte) ([]byte, error) {
+			if beforeDelivery != nil {
+				beforeDelivery(kind, data)
+			}
+			return data, nil
+		}, observeUpstreamFrame)}
 	}()
 
 	var stopPing chan struct{}
@@ -747,7 +779,7 @@ func isResponsesWebsocketClientDisconnect(err error) bool {
 
 func isResponsesWebsocketTerminalEvent(eventType string) bool {
 	switch strings.TrimSpace(eventType) {
-	case "response.completed", "response.failed", "response.incomplete":
+	case "response.completed", "response.failed", "response.incomplete", "response.cancelled":
 		return true
 	default:
 		return false

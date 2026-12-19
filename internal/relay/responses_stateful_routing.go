@@ -27,11 +27,14 @@ type responsesStatefulRequestContext struct {
 	apiKeyID             int
 	ttl                  time.Duration
 	mu                   sync.Mutex
+	// WebSocket peers may reconnect before the original connection closes.
+	liveRoute *affinityRoute
 }
 
 type responsesRequestState struct {
 	PreviousResponseID string
 	ConversationID     string
+	ClientThreadID     string
 	EncryptedContents  []string
 }
 
@@ -73,6 +76,12 @@ func buildResponsesStatefulRequestContext(group dbmodel.Group, apiKeyID int, req
 	}
 	if sessionTraceID == "" && state.ConversationID != "" {
 		key := responsesAffinityKeyForConversation(group.ID, requestModel, state.ConversationID)
+		sessionTraceID = hashAffinityString(responsesAffinityStoreKey(apiKeyID, key))[:32]
+	}
+	// Codex can retry with full input and no previous_response_id. A client
+	// thread is a log hint only. It must never pin a route or block failover.
+	if sessionTraceID == "" && state.ClientThreadID != "" {
+		key := fmt.Sprintf("group=%d|model=%s|client-thread=%s", group.ID, requestModel, state.ClientThreadID)
 		sessionTraceID = hashAffinityString(responsesAffinityStoreKey(apiKeyID, key))[:32]
 	}
 	if sessionTraceID == "" {
@@ -138,6 +147,9 @@ func (c *responsesStatefulRequestContext) ObserveLookupKey(key string) {
 		}
 	}
 	c.ObservedLookupKeys = append(c.ObservedLookupKeys, key)
+	if c.liveRoute != nil {
+		rememberResponsesAffinityRoute(c.apiKeyID, []string{key}, *c.liveRoute)
+	}
 	if c.SessionTraceID != "" {
 		sessionTraces.remember(c.apiKeyID, key, c.SessionTraceID, c.ttl)
 	}
@@ -235,6 +247,9 @@ func parseResponsesRequestState(raw []byte) responsesRequestState {
 
 	state.PreviousResponseID = jsonStringValue(obj["previous_response_id"])
 	state.ConversationID = responsesConversationID(obj["conversation"])
+	if metadata, ok := obj["client_metadata"].(map[string]any); ok {
+		state.ClientThreadID = jsonStringValue(metadata["thread_id"])
+	}
 	state.EncryptedContents = extractEncryptedContents(obj)
 	return state
 }

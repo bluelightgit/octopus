@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -330,6 +331,12 @@ func TestHandleResponsesWebsocket_RejectsCrossProtocolOnlyGroup(t *testing.T) {
 }
 
 func TestHandleResponsesWebsocket_ReportsUnexpectedUpstreamCloseWithoutTerminal(t *testing.T) {
+	for _, priorCompleted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("priorCompleted=%t", priorCompleted), func(t *testing.T) { testResponsesWebsocketUnexpectedClose(t, priorCompleted) })
+	}
+}
+
+func testResponsesWebsocketUnexpectedClose(t *testing.T, priorCompleted bool) {
 	ctx := setupRelayTestEnv(t)
 	apiKey := createRelayTestAPIKey(t, ctx)
 
@@ -345,6 +352,13 @@ func TestHandleResponsesWebsocket_ReportsUnexpectedUpstreamCloseWithoutTerminal(
 		}
 		defer conn.Close()
 		_, _, _ = conn.ReadMessage()
+		if priorCompleted {
+			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"object":"response","id":"resp_finished"}}`))
+			_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
 		_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.created","response":{"id":"resp_1","object":"response","model":"`+upstreamModel+`","status":"in_progress","output":[]}}`))
 		_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.output_text.delta","delta":"partial"}`))
 		_ = conn.Close()
@@ -370,6 +384,15 @@ func TestHandleResponsesWebsocket_ReportsUnexpectedUpstreamCloseWithoutTerminal(
 		t.Fatalf("write first frame failed: %v", err)
 	}
 
+	_ = conn.SetReadDeadline(time.Now().Add(4 * time.Second))
+	if priorCompleted {
+		if _, _, err := conn.ReadMessage(); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.WriteJSON(map[string]string{"type": "response.create", "model": requestModel, "input": "next"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for {
 		_, _, err = conn.ReadMessage()
 		if err != nil {
@@ -785,6 +808,9 @@ func TestHandleResponsesWebsocket_ReusesPinnedRouteForContinuation(t *testing.T)
 	}))
 	defer firstUpstream.Close()
 
+	release := make(chan struct{})
+	releaseFirst := sync.OnceFunc(func() { close(release) })
+	defer releaseFirst()
 	var secondHits int32
 	secondUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hit := atomic.AddInt32(&secondHits, 1)
@@ -801,6 +827,13 @@ func TestHandleResponsesWebsocket_ReusesPinnedRouteForContinuation(t *testing.T)
 		}
 		_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.created","response":{"id":"`+responseID+`","object":"response","model":"second-upstream","status":"in_progress","output":[]}}`))
 		_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"`+responseID+`","object":"response","model":"second-upstream","status":"completed","output":[]}}`))
+		if hit == 1 {
+			// Keep the first socket open while another connection continues its response.
+			select {
+			case <-release:
+			case <-time.After(5 * time.Second):
+			}
+		}
 		_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "done"), time.Now().Add(time.Second))
 	}))
 	defer secondUpstream.Close()
@@ -841,8 +874,16 @@ func TestHandleResponsesWebsocket_ReusesPinnedRouteForContinuation(t *testing.T)
 	if err := conn1.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"`+requestModel+`","input":"hi"}`)); err != nil {
 		t.Fatalf("write first request failed: %v", err)
 	}
-	firstEvents := readEvents(conn1)
-	_ = conn1.Close()
+	defer conn1.Close()
+	_ = conn1.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var firstEvents []string
+	for range 2 {
+		_, data, err := conn1.ReadMessage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		firstEvents = append(firstEvents, string(data))
+	}
 	if len(firstEvents) == 0 || !strings.Contains(firstEvents[0], `"id":"resp_chain"`) {
 		t.Fatalf("expected first request to bind resp_chain on second upstream, got %#v", firstEvents)
 	}
@@ -861,6 +902,7 @@ func TestHandleResponsesWebsocket_ReusesPinnedRouteForContinuation(t *testing.T)
 		t.Fatalf("write continuation request failed: %v", err)
 	}
 	secondEvents := readEvents(conn2)
+	releaseFirst()
 	_ = conn2.Close()
 	if len(secondEvents) == 0 || !strings.Contains(secondEvents[0], `"id":"resp_next"`) {
 		t.Fatalf("expected continuation to reuse second upstream, got %#v", secondEvents)

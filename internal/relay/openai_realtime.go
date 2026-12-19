@@ -160,7 +160,7 @@ func relayOpenAIRealtime(c *gin.Context, upstream *websocket.Conn, candidate med
 		metrics.mediaRequest.Frames++
 		metrics.mediaRequest.ContentBytes += int64(len(payload))
 		return payload, nil
-	}, func(messageType int, payload []byte) {
+	}, nil, func(messageType int, payload []byte) {
 		archiveMediaMessage(metrics.mediaResponseArchive, messageType, payload)
 		now := time.Now()
 		metrics.RecordUpstreamEvent(now)

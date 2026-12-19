@@ -102,3 +102,26 @@ func TestResponsesStatefulContextUsesUnifiedRouteAffinityMode(t *testing.T) {
 		t.Fatal("expected route affinity off to disable responses stateful routing")
 	}
 }
+
+func TestResponsesClientThreadCorrelatesRetriesWithoutPinning(t *testing.T) {
+	group := dbmodel.Group{ID: 42, RouteAffinityMode: dbmodel.GroupRouteAffinityModeAuto}
+	trace := func(key int, model, thread, turn string) string {
+		t.Helper()
+		req := &transformerModel.InternalLLMRequest{
+			RawAPIFormat: transformerModel.APIFormatOpenAIResponse,
+			RawRequest:   []byte(`{"client_metadata":{"thread_id":"` + thread + `","turn_id":"` + turn + `"}}`),
+		}
+		state := buildResponsesStatefulRequestContext(group, key, model, req)
+		if state == nil || state.SessionTraceID == "" || state.HasPinnedRoute() || state.BlocksCrossRouteFailover() || len(state.AllLookupKeys()) != 0 {
+			t.Fatalf("thread metadata should only affect tracing: %+v", state)
+		}
+		return state.SessionTraceID
+	}
+	first := trace(11, "m", "thread", "a")
+	if first != trace(11, "m", "thread", "a") || first != trace(11, "m", "thread", "b") {
+		t.Fatal("retry and next turn must share the trace")
+	}
+	if first == trace(12, "m", "thread", "a") || first == trace(11, "n", "thread", "a") || first == trace(11, "m", "other", "a") {
+		t.Fatal("trace must be isolated by key, model and thread")
+	}
+}

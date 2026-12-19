@@ -349,6 +349,12 @@ SQLite 模式默认启用低负载后台维护。它会先按日志保留周期�
 - `same_protocol_only` 只允许同协议渠道；若没有匹配渠道会直接返回 `400`
 - `allow_cross_protocol` 保持原有行为，允许立即进入跨协议路由
 
+### Responses WebSocket 与断线重连
+
+分组选择 `openai_responses` 并开启 Responses WebSocket，渠道和上游均需支持 `GET /v1/responses` 的 WebSocket 升级。开启路由亲和后，网关在转发上游响应标识前就记录对应渠道。即使旧连接仍在使用，新连接也可以通过 `previous_response_id` 找回原路由。上游能否复用该响应取决于其状态保留策略。
+
+开启路由亲和后，如果 Codex 重发完整输入且缺少其他会话线索，网关会用 `client_metadata.thread_id` 关联日志。该字段不参与渠道选择或请求去重。客户端断开时网关关闭对应上游连接，不会后台继续生成或自动重放输出。多轮连接的终止标记表示所有已发起的生成均收到终止事件。
+
 ### OpenAI 平台生图、转写和实时语音
 
 1. 打开 **渠道 → 创建渠道 / 编辑渠道**。基础 URL 填 `https://api.openai.com/v1`，在 API Key 列表中添加 OpenAI 项目 Key，并在模型输入框中添加项目可用的上游模型 ID。
