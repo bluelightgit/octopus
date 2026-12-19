@@ -6,12 +6,23 @@ import (
 	"github.com/bluelightgit/octopus/internal/server/middleware"
 	"github.com/bluelightgit/octopus/internal/server/resp"
 	"github.com/bluelightgit/octopus/internal/server/router"
+	"github.com/bluelightgit/octopus/internal/task"
 	"github.com/gin-gonic/gin"
 	"strconv"
 )
 
 func init() {
 	r := router.NewGroupRouter("/api/v1/operations").Use(middleware.Auth())
+	r.AddRoute(router.NewRoute("/policy", "GET").Handle(func(c *gin.Context) { resp.Success(c, task.Status()) }))
+	r.AddRoute(router.NewRoute("/policy", "POST").Use(middleware.RequireJSON()).Handle(func(c *gin.Context) {
+		var p task.Policy
+		if c.ShouldBindJSON(&p) != nil || task.SavePolicy(p) != nil {
+			resp.Error(c, 400, "invalid policy")
+			return
+		}
+		task.RunOperations()
+		resp.Success(c, task.Status())
+	}))
 	r.AddRoute(router.NewRoute("/health", "GET").Handle(func(c *gin.Context) {
 		rows, err := relay.Health(c.Request.Context())
 		if err != nil {

@@ -25,6 +25,7 @@ const (
 
 func Init() {
 	registerRelayLogTask()
+	Register("operations", 5*time.Minute, false, RunOperations)
 	Register("route_cleanup", time.Hour, false, func() {
 		if err := relay.CleanupRoutes(context.Background(), time.Now()); err != nil {
 			log.Warnf("route cleanup: %v", err)
