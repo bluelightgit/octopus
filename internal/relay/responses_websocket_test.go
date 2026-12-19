@@ -1063,3 +1063,16 @@ func TestHandleResponsesWebsocket_DoesNotFallbackWhenPinnedRouteUnavailable(t *t
 		t.Fatalf("expected pinned route error in relay log, got %q", logItem.Error)
 	}
 }
+
+func TestTurnTimeoutIndependentOfHeartbeat(t *testing.T) {
+	now := time.Now()
+	task := wsTurn{last: now, m: &RelayMetrics{StartTime: now.Add(-2 * time.Second)}}
+	turns := wsTurns{firstTimeout: time.Second, pending: []*wsTurn{&task}}
+	if !turns.expired(now) {
+		t.Fatal("missed first output timeout")
+	}
+	task.m.FirstTokenTime = now
+	if turns.expired(now) {
+		t.Fatal("healthy turn expired")
+	}
+}

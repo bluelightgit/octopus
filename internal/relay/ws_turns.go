@@ -25,6 +25,9 @@ type wsTurn struct {
 	last    time.Time
 }
 type wsTurns struct {
+	firstTimeout time.Duration
+	parent       context.Context
+
 	mu      sync.Mutex
 	ctx     context.Context
 	initial *RelayMetrics
@@ -103,7 +106,7 @@ func (t *wsTurns) observe(kind int, p []byte) {
 		m.RecordUpstreamEventType(e.Type)
 		m.RecordUpstreamEvent(now)
 		m.RecordClientChunk(now, p)
-		if e.Type != "ping" && e.Type != "pong" {
+		if e.Type != "ping" && e.Type != "pong" && e.Type != "response.heartbeat" {
 			tr.last = now
 			if e.Type != "response.created" && e.Type != "response.queued" && e.Type != "response.in_progress" {
 				m.SetFirstTokenTime(now)
@@ -180,6 +183,8 @@ func (t *wsTurns) close(result websocketProxyResult) error {
 	switch {
 	case result.lifetimeReached:
 		outcome = "lifetime_exceeded"
+	case errors.Is(result.err, context.DeadlineExceeded):
+		outcome = "timeout"
 	case errors.Is(result.err, context.Canceled):
 		outcome = "cancelled"
 	case isExpectedWebsocketIdleTimeout(result.err):
@@ -193,4 +198,34 @@ func (t *wsTurns) close(result websocketProxyResult) error {
 	}
 	t.pending = nil
 	return result.err
+}
+
+func (t *wsTurns) expired(now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, tr := range t.pending {
+		if t.firstTimeout > 0 && tr.m.FirstTokenTime.IsZero() && now.Sub(tr.m.StartTime) >= t.firstTimeout {
+			return true
+		}
+		if relayStreamIdleTimeout > 0 && now.Sub(tr.last) >= relayStreamIdleTimeout {
+			return true
+		}
+	}
+	return false
+}
+func (t *wsTurns) watch(ctx context.Context, cancel context.CancelCauseFunc, done chan struct{}) {
+	defer close(done)
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-tick.C:
+			if t.expired(now) {
+				cancel(context.DeadlineExceeded)
+				return
+			}
+		}
+	}
 }

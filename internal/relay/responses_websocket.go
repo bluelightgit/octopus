@@ -75,8 +75,11 @@ func HandleResponsesWebsocket(c *gin.Context) {
 		return
 	}
 	defer clientConn.Close()
+	clientConn.SetReadLimit(int64(maxSSEEventSize))
+	_ = clientConn.SetReadDeadline(time.Now().Add(30 * time.Second))
 
 	firstMessageType, firstPayload, internalRequest, err := readResponsesWebsocketCreateFrame(clientConn)
+	_ = clientConn.SetReadDeadline(time.Time{})
 	apiKeyID := c.GetInt("api_key_id")
 	requestModel := ""
 	if internalRequest != nil {
@@ -173,11 +176,20 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	}
 	defer session.upstreamConn.Close()
 	metrics.ActualModel = session.upstreamModel
-	turns := &wsTurns{session: session, ctx: context.WithoutCancel(requestContext), initial: metrics}
+	session.upstreamConn.SetReadLimit(int64(maxSSEEventSize))
+	first := time.Duration(group.FirstTokenTimeOut) * time.Second
+	if first == 0 {
+		first = relayResponsesPreludeTimeout
+	}
+	stopAccepting := time.Now().Add(session.maxLifetime - min(5*time.Second, session.maxLifetime/10))
+	turns := &wsTurns{parent: requestContext, firstTimeout: first, session: session, ctx: context.WithoutCancel(requestContext), initial: metrics}
 	session.turns = turns
 	session.prepareClientFrame = func(kind int, payload []byte) ([]byte, error) {
 		if kind != websocket.TextMessage || detectResponsesWebsocketEventType(payload) != "response.create" {
 			return payload, nil
+		}
+		if session.maxLifetime > 0 && time.Now().After(stopAccepting) {
+			return nil, errors.New("connection retiring, reconnect for a new request")
 		}
 		body, name, err := extractResponsesCreateBody(payload)
 		if err != nil {
@@ -513,7 +525,16 @@ func proxyResponsesWebsocket(clientConn *websocket.Conn, session *responsesWebso
 		route := session.route()
 		session.responsesStateful.liveRoute = &route
 	}
-	result := proxyWebsocketFrames(context.Background(), clientConn, session.upstreamConn, session.maxLifetime, session.prepareClientFrame, turns.observe, nil)
+	parent := turns.parent
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancelCause(parent)
+	done := make(chan struct{})
+	go turns.watch(ctx, cancel, done)
+	result := proxyWebsocketFrames(ctx, clientConn, session.upstreamConn, session.maxLifetime, session.prepareClientFrame, turns.observe, nil)
+	cancel(nil)
+	<-done
 	return turns.close(result)
 
 }
@@ -583,8 +604,13 @@ func proxyWebsocketFrames(ctx context.Context, clientConn, upstreamConn *websock
 		writeWebsocketClose(clientConn, websocket.CloseGoingAway, reason)
 		writeWebsocketClose(upstreamConn, websocket.CloseGoingAway, reason)
 	case <-ctx.Done():
-		result.err = ctx.Err()
-		writeWebsocketClose(upstreamConn, websocket.CloseGoingAway, "client disconnected")
+		result.err = context.Cause(ctx)
+		reason := "request cancelled"
+		if errors.Is(result.err, context.DeadlineExceeded) {
+			reason = "generation timeout"
+		}
+		writeWebsocketClose(clientConn, websocket.CloseGoingAway, reason)
+		writeWebsocketClose(upstreamConn, websocket.CloseGoingAway, reason)
 	}
 	if stopPing != nil {
 		close(stopPing)
