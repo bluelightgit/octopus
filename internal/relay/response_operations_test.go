@@ -3,6 +3,7 @@ package relay
 import (
 	"github.com/bluelightgit/octopus/internal/model"
 	"github.com/bluelightgit/octopus/internal/op"
+	"github.com/bluelightgit/octopus/internal/transformer/inbound"
 	"github.com/bluelightgit/octopus/internal/transformer/outbound"
 	"github.com/gin-gonic/gin"
 	"io"
@@ -89,5 +90,47 @@ func TestConcurrentBackgroundUsageClaim(t *testing.T) {
 	}
 	if math.Abs(cost-.0006) > .00000001 {
 		t.Fatalf("duplicate or missing costs %.9f", cost)
+	}
+}
+
+func TestQueuedPostThenResumeAndPollOnce(t *testing.T) {
+	ctx := setupRelayTestEnv(t)
+	k := createRelayTestAPIKey(t, ctx)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == "POST" {
+			io.WriteString(w, `{"object":"response","id":"resp_bg","status":"queued","model":"origin","output":[],"usage":null}`)
+			return
+		}
+		if r.URL.Path != "/v1/responses/resp_bg" {
+			t.Error("wrong response path")
+		}
+		end := `{"id":"resp_bg","status":"completed","usage":{"input_tokens":21,"output_tokens":6,"total_tokens":27}}`
+		if r.URL.Query().Get("stream") == "true" {
+			if r.URL.Query().Get("starting_after") != "13" {
+				t.Error("cursor missing")
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, `id: 14`+"\n"+`data: {"type":"response.completed","sequence_number":14,"response":`+end+`}`+"\n\n")
+			return
+		}
+		io.WriteString(w, end)
+	}))
+	defer srv.Close()
+	ch := createRelayTestChannel(t, ctx, "background", outbound.OutboundTypeOpenAIResponse, srv.URL+"/v1")
+	createRelayTestGroupItem(t, ctx, "async", ch.ID, "origin")
+	g := gin.New()
+	g.Use(func(c *gin.Context) { c.Set("api_key_id", k.ID) })
+	g.POST("/v1/responses", func(c *gin.Context) { Handler(inbound.InboundTypeOpenAIResponse, c) })
+	g.GET("/v1/responses/:response_id", HandleResponseOperation)
+	for _, a := range []struct{ path, verb, expect string }{{"", "POST", "queued"}, {"/resp_bg?stream=true&starting_after=13", "GET", "id: 14"}, {"/resp_bg", "GET", "completed"}, {"/resp_bg", "GET", "completed"}} {
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, httptest.NewRequest(a.verb, "/v1/responses"+a.path, strings.NewReader(`{"model":"async","input":"hi","background":true,"stream":false}`)))
+		if w.Code != 200 || !strings.Contains(w.Body.String(), a.expect) {
+			t.Fatal(a, w.Code, w.Body.String())
+		}
+	}
+	if st := op.StatsAPIKeyGet(k.ID); st.InputToken != 21 || st.OutputToken != 6 {
+		t.Fatal(st)
 	}
 }

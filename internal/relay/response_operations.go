@@ -167,6 +167,26 @@ func HandleResponseOperation(c *gin.Context) {
 		raw["model"], _ = json.Marshal(rt.actual)
 		payload, _ = json.Marshal(raw)
 	}
+	stream := id != "" && c.Query("stream") == "true"
+	protocol := "http"
+	if stream {
+		protocol = "sse"
+	}
+	m := NewRelayMetrics(owner, name, nil)
+	m.ActualModel = rt.actual
+	m.ClientIP = c.ClientIP()
+	m.Protocol = protocol
+	m.ResponseID = id
+	defer m.discardBodyCaptures()
+	defer track(c, m, protocol)()
+	m.routeLive(rt.channel.ID, rt.channel.Name, rt.actual)
+	ctx, cancel := context.WithCancel(c.Request.Context())
+	defer cancel()
+	if !stream && relayNonStreamTimeout > 0 {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, relayNonStreamTimeout)
+		defer stop()
+	}
 	target := strings.TrimRight(rt.base, "/") + "/responses" + suffix
 	if c.Request.URL.RawQuery != "" {
 		target += "?" + c.Request.URL.RawQuery
@@ -203,14 +223,19 @@ func HandleResponseOperation(c *gin.Context) {
 			c.Header(k, v)
 		}
 	}
+	recorded := false
 	recordUsage := func(event []byte, protocol string) {
-		m := NewRelayMetrics(owner, name, nil)
-		m.ActualModel = rt.actual
-		m.ClientIP = c.ClientIP()
+		if recorded {
+			return
+		}
+		var meta struct{ Response struct{ Status string } }
+		if json.Unmarshal(event, &meta) != nil || meta.Response.Status == "queued" || meta.Response.Status == "in_progress" {
+			return
+		}
 		m.Protocol = protocol
-		m.ResponseID = id
 		m.readResponsesUsage(event)
 		if m.InternalResponse != nil {
+			recorded = true
 			if id != "" {
 				m.bound = true
 				if !m.reserveUsage() {
@@ -219,7 +244,15 @@ func HandleResponseOperation(c *gin.Context) {
 			}
 			m.RecordExecutionTrace(fmt.Sprintf("responses_operation: %s", c.FullPath()))
 			op.ChannelKeyUpdate(rt.key, m.Stats.TotalCost())
-			m.Save(context.WithoutCancel(ctx), true, nil, []model.ChannelAttempt{{ChannelID: rt.channel.ID, ChannelName: rt.channel.Name, ChannelKeyID: rt.key.ID, ChannelGrantID: rt.grant, ModelName: rt.actual, Status: model.AttemptSuccess, AttemptNum: 1, Duration: int(time.Since(start).Milliseconds())}})
+			m.Outcome = meta.Response.Status
+			ok := m.Outcome == "" || m.Outcome == "completed"
+			status := model.AttemptSuccess
+			var failure error
+			if !ok {
+				status = model.AttemptFailed
+				failure = fmt.Errorf("response status %s", m.Outcome)
+			}
+			m.Save(context.WithoutCancel(ctx), ok, failure, []model.ChannelAttempt{{ChannelID: rt.channel.ID, ChannelName: rt.channel.Name, ChannelKeyID: rt.key.ID, ChannelGrantID: rt.grant, ModelName: rt.actual, Status: status, AttemptNum: 1, Duration: int(time.Since(start).Milliseconds())}})
 		}
 	}
 	if strings.Contains(res.Header.Get("Content-Type"), "text/event-stream") {
@@ -229,8 +262,22 @@ func HandleResponseOperation(c *gin.Context) {
 		// Forward the original framing, including id, event and comments.
 		scanner := bufio.NewScanner(res.Body)
 		scanner.Buffer(make([]byte, 32768), maxSSEEventSize)
+		var idle *time.Timer
+		if relayStreamIdleTimeout > 0 {
+			idle = time.AfterFunc(relayStreamIdleTimeout, cancel)
+			defer idle.Stop()
+		}
 		for scanner.Scan() {
 			line := scanner.Bytes()
+			if bytes.HasPrefix(line, []byte("data:")) {
+				m.RecordUpstreamEvent(time.Now())
+				if progress := inspectResponsesEvent(string(line[5:])); progress.Meaningful || progress.Terminal {
+					m.SetFirstTokenTime(time.Now())
+					if idle != nil {
+						idle.Reset(relayStreamIdleTimeout)
+					}
+				}
+			}
 			if bytes.HasPrefix(line, []byte("data:")) && bytes.Contains(line, []byte(`"usage"`)) {
 				recordUsage(bytes.TrimSpace(line[5:]), "sse")
 			}
@@ -241,11 +288,14 @@ func HandleResponseOperation(c *gin.Context) {
 				c.Writer.Flush()
 			}
 		}
+		if scanner.Err() != nil && c.Request.Context().Err() == nil {
+			_, _ = io.WriteString(c.Writer, "event: error\ndata: {\"type\":\"error\",\"code\":\"stream_interrupted\"}\n\n")
+			c.Writer.Flush()
+		}
 		return
 	}
-
-	data, err := io.ReadAll(res.Body)
-	if err != nil {
+	data, err := io.ReadAll(io.LimitReader(res.Body, int64(maxSSEEventSize)+1))
+	if err != nil || len(data) > maxSSEEventSize {
 		resp.Error(c, 502, "response read failed")
 		return
 	}
@@ -253,7 +303,7 @@ func HandleResponseOperation(c *gin.Context) {
 		if c.Request.Method == http.MethodDelete && b != nil {
 			db.GetDB().Delete(b)
 		}
-		if suffix == "/compact" || (id != "" && c.Request.Method == http.MethodGet && !strings.HasSuffix(suffix, "/input_items") && !b.Billed) {
+		if suffix == "/compact" || (id != "" && c.Request.Method != http.MethodDelete && !strings.HasSuffix(suffix, "/input_items") && !b.Billed) {
 			recordUsage(append(append([]byte("{\"response\":"), data...), '}'), "http")
 
 		}
