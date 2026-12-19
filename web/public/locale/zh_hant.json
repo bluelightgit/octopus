@@ -552,7 +552,19 @@
             "outcome": "結果",
             "any": "全部",
             "filterByProtocol": "依協定 {value} 篩選",
-            "filterByOutcome": "依結果 {value} 篩選"
+            "filterByOutcome": "依結果 {value} 篩選",
+            "more": "更多",
+            "basic": "常用",
+            "results": {
+                "completed": "已完成",
+                "failed": "失敗",
+                "cancelled": "已取消",
+                "incomplete": "未完成",
+                "timeout": "逾時",
+                "client_disconnected": "用戶端中斷",
+                "upstream_disconnected": "上游中斷"
+            },
+            "details": "協定與結果"
         },
         "card": {
             "error": "錯誤",

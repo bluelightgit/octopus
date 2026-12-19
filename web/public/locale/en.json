@@ -552,7 +552,19 @@
             "outcome": "Outcome",
             "any": "All",
             "filterByProtocol": "Filter by protocol {value}",
-            "filterByOutcome": "Filter by outcome {value}"
+            "filterByOutcome": "Filter by outcome {value}",
+            "more": "More",
+            "basic": "Basic",
+            "results": {
+                "completed": "Completed",
+                "failed": "Failed",
+                "cancelled": "Cancelled",
+                "incomplete": "Incomplete",
+                "timeout": "Timeout",
+                "client_disconnected": "Client disconnected",
+                "upstream_disconnected": "Upstream disconnected"
+            },
+            "details": "Protocol and outcome"
         },
         "card": {
             "error": "Error",

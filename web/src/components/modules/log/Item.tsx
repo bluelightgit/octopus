@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState, useEffect } from 'react';
-import { Check, Clock, Copy, Cpu, Zap, AlertCircle, ArrowDownToLine, ArrowUpFromLine, Download, DollarSign, ArrowRight, ArrowDown, Send, MessageSquare, Loader2, RotateCw, ChevronDown, ChevronUp, Pin, KeyRound } from 'lucide-react';
+import { Check, Clock, Copy, Cpu, Zap, AlertCircle, ArrowDownToLine, ArrowUpFromLine, Download, DollarSign, ArrowRight, ArrowDown, Send, MessageSquare, Loader2, RotateCw, ChevronDown, ChevronUp, Pin, KeyRound, Ellipsis } from 'lucide-react';
 import { useCopyToClipboard } from '@uidotdev/usehooks';
 import { useTranslations } from 'next-intl';
 import { motion, AnimatePresence } from 'motion/react';
@@ -11,6 +11,7 @@ import { githubLightTheme } from '@uiw/react-json-view/githubLight';
 import { useTheme } from 'next-themes';
 import { fetchRelayLogBody, type RelayLog, type RelayLogBodyKind, type ChannelAttempt, type LogFilters } from '@/api/endpoints/log';
 import { getModelIcon } from '@/lib/model-icons';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -326,15 +327,34 @@ function LogSessionDetails({ log, onFilter }: { log: RelayLog; onFilter: (id: st
 
 function LogFilterValues({ log, onFilter }: { log: RelayLog; onFilter: (filters: LogFilters) => void }) {
     const t = useTranslations('log.filters');
-    const fields = [
+    const trace = !!(log.client_ip || log.session_trace_id);
+    const extra = [
         { value: log.protocol, label: t('protocol'), action: 'filterByProtocol', filter: { protocol: log.protocol } },
         { value: log.outcome, label: t('outcome'), action: 'filterByOutcome', filter: { outcome: log.outcome } },
+    ] as const;
+    const fields = [
         { value: log.client_ip, label: 'IP', action: 'filterByIP', filter: { client_ip: log.client_ip } },
         { value: log.session_trace_id, label: t('session'), action: 'filterBySession', filter: { session_trace_id: log.session_trace_id } },
     ] as const;
 
+    const actions = extra.map(({ value, label, action, filter }) => value && (
+        <button
+            key={action}
+            type="button"
+            aria-label={t(action, { value })}
+            title={t(action, { value })}
+            onClick={() => onFilter(filter)}
+            className="flex min-w-0 items-center gap-1.5 rounded-sm text-xs leading-5 text-muted-foreground hover:text-primary"
+        >
+            {label}
+            <span className="truncate text-foreground/80">
+                {action === 'filterByProtocol' ? value.toUpperCase() : t.has('results.' + value) ? t('results.' + value) : value}
+            </span>
+        </button>
+    ));
+
     return (
-        <div className="flex flex-wrap items-start gap-x-4 gap-y-1 pb-3 pl-[4.5rem] pr-4">
+        <div className={trace ? 'flex flex-wrap items-start gap-x-4 gap-y-1 pb-3 pl-[4.5rem] pr-4' : undefined}>
             {fields.map(({ value, label, action, filter }) => value && (
                 <button
                     key={action}
@@ -350,6 +370,29 @@ function LogFilterValues({ log, onFilter }: { log: RelayLog; onFilter: (filters:
                     </code>
                 </button>
             ))}
+            {(log.protocol || log.outcome) && (
+                <>
+                    {trace && <div className="hidden min-w-0 flex-1 gap-4 @min-[54rem]/log:flex">{actions}</div>}
+                    <Popover>
+                        <PopoverTrigger asChild>
+                            <button
+                                type="button"
+                                className={cn(
+                                    'absolute left-4 bottom-1 grid h-6 w-10 place-items-center rounded-lg text-muted-foreground hover:bg-muted',
+                                    trace && '@min-[54rem]/log:hidden',
+                                )}
+                                aria-label={t('details')}
+                                title={t('details')}
+                            >
+                                <Ellipsis className="size-4" />
+                            </button>
+                        </PopoverTrigger>
+                        <PopoverContent align="start" collisionPadding={12} className="grid w-fit gap-2 rounded-xl bg-card p-3">
+                            {actions}
+                        </PopoverContent>
+                    </Popover>
+                </>
+            )}
         </div>
     );
 }
@@ -371,7 +414,7 @@ export function LogCard({ log, onFilter }: { log: RelayLog; onFilter: (filters: 
     );
 
     const hasError = !!log.error;
-    const hasFilterValues = !!(log.client_ip || log.session_trace_id || log.protocol || log.outcome);
+    const hasFilterValues = !!(log.client_ip || log.session_trace_id);
     const hasMultipleAttempts = log.attempts && log.attempts.length > 1;
     const [isDiagnosticExpanded, setIsDiagnosticExpanded] = useState(false);
     const hasStreamDiagnostics =
@@ -388,7 +431,7 @@ export function LogCard({ log, onFilter }: { log: RelayLog; onFilter: (filters: 
     return (
         <TooltipProvider>
             <MorphingDialog>
-                <div className={cn("rounded-3xl border bg-card", hasError ? "border-destructive/40" : "border-border")}>
+                <div className={cn("@container/log relative rounded-3xl border bg-card", hasError ? "border-destructive/40" : "border-border")}>
                     <MorphingDialogTrigger className="w-full rounded-3xl text-left focus-visible:outline-2 focus-visible:outline-ring">
                         <div className={cn("p-4 grid grid-cols-[auto_1fr] gap-4", hasError ? "items-start" : "items-center", hasFilterValues && "pb-2")}>
                             <ModelAvatar size={40} />
@@ -464,7 +507,7 @@ export function LogCard({ log, onFilter }: { log: RelayLog; onFilter: (filters: 
                             </div>
                         </div>
                     </MorphingDialogTrigger>
-                    {hasFilterValues && <LogFilterValues log={log} onFilter={onFilter} />}
+                    {(hasFilterValues || log.protocol || log.outcome) && <LogFilterValues log={log} onFilter={onFilter} />}
                 </div>
 
                 <MorphingDialogContainer>

@@ -552,7 +552,19 @@
             "outcome": "结果",
             "any": "全部",
             "filterByProtocol": "按协议 {value} 筛选",
-            "filterByOutcome": "按结果 {value} 筛选"
+            "filterByOutcome": "按结果 {value} 筛选",
+            "more": "更多",
+            "basic": "常用",
+            "results": {
+                "completed": "已完成",
+                "failed": "失败",
+                "cancelled": "已取消",
+                "incomplete": "未完成",
+                "timeout": "超时",
+                "client_disconnected": "客户端断开",
+                "upstream_disconnected": "上游断开"
+            },
+            "details": "协议与结果"
         },
         "card": {
             "error": "错误",
