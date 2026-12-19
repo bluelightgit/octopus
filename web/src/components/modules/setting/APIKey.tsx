@@ -184,8 +184,8 @@ function APIKeyForm({ apiKey, isPending, submitLabel, onSubmit, onClose }: APIKe
     }, [form, onSubmit]);
 
     return (
-        <form onSubmit={handleSubmit} className="flex max-h-[calc(80dvh-2.625rem)] min-w-0 flex-col gap-2">
-            <div className="-m-1 grid grid-cols-1 gap-2 overflow-y-auto overscroll-contain p-1">
+        <form onSubmit={handleSubmit} className="-mx-1 -mt-1 flex max-h-[calc(80dvh-2.375rem)] min-w-0 flex-col gap-2">
+            <div className="grid grid-cols-1 gap-2 overflow-y-auto overscroll-contain p-1">
                 <label className="grid min-w-0 grid-cols-1 gap-1 text-xs text-muted-foreground">
                     {t('apiKey.form.name')}
                     <Input
@@ -299,10 +299,10 @@ function APIKeyForm({ apiKey, isPending, submitLabel, onSubmit, onClose }: APIKe
                                         <button
                                             type="button"
                                             disabled={isPending || neverExpire}
-                                            className="h-9 min-w-0 flex-1 flex items-center justify-between gap-1 rounded-xl border border-border bg-muted/20 px-3 text-sm text-foreground transition-colors hover:bg-muted/30 disabled:opacity-50"
+                                            className="h-9 min-w-0 flex-1 flex items-center justify-between gap-1 rounded-xl border border-border bg-muted/20 px-3 text-sm max-[380px]:px-2 max-[380px]:text-xs text-foreground transition-colors hover:bg-muted/30 disabled:opacity-50"
                                         >
                                             <span className="truncate">{expireLabel}</span>
-                                            <CalendarDays className="size-4 text-muted-foreground" />
+                                            <CalendarDays className="size-4 shrink-0 text-muted-foreground max-[380px]:hidden" />
                                         </button>
                                     </PopoverTrigger>
                                     <PopoverContent
@@ -338,7 +338,7 @@ function APIKeyForm({ apiKey, isPending, submitLabel, onSubmit, onClose }: APIKe
                                     disabled={isPending}
                                     aria-pressed={neverExpire}
                                     className={cn(
-                                        'h-9 px-3 rounded-xl border text-sm transition-colors whitespace-nowrap shrink-0',
+                                        'h-9 px-3 rounded-xl border text-sm max-[380px]:px-2 max-[380px]:text-xs transition-colors whitespace-nowrap shrink-0',
                                         neverExpire
                                             ? 'bg-primary text-primary-foreground border-primary/30'
                                             : 'border-border bg-muted/20 text-foreground hover:bg-muted/30',
@@ -420,7 +420,7 @@ function APIKeyForm({ apiKey, isPending, submitLabel, onSubmit, onClose }: APIKe
                     />
                 </div>
             </div>
-            <div className="mt-3 flex shrink-0 gap-2 pt-2">
+            <div className="mx-1 mt-2 flex shrink-0 gap-2 pt-2">
                 <button
                     type="button"
                     onClick={onClose}

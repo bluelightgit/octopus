@@ -242,7 +242,7 @@
                 "unlimited": "Unlimited",
                 "expireAt": "Expire Date",
                 "selectDate": "Select date",
-                "neverExpire": "Never Expire",
+                "neverExpire": "Never",
                 "supportedModels": "Supported Models",
                 "noModels": "No models available",
                 "modelsHint": "Leave empty for unlimited",

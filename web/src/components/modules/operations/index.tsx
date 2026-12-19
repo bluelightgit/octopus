@@ -472,7 +472,7 @@ function Analysis() {
                         ))}
                     </SelectContent>
                 </Select>
-                <div className="ml-auto flex items-center gap-3">
+                <div className="ml-auto flex items-center gap-1 sm:gap-3">
                     <HelpTip label={t('usage')}>{t('usageNote')}</HelpTip>
                     <Reload busy={q.isFetching} onClick={() => q.refetch()} />
                 </div>
