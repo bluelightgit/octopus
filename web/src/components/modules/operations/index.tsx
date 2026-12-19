@@ -62,6 +62,8 @@ type Usage = {
     Failures: number;
     Retries: number;
     Unknown: number;
+    Media: number;
+    Unpriced: number;
     Input: number;
     Output: number;
     Cached: number;
@@ -403,6 +405,8 @@ function Analysis() {
                                     'cached',
                                     'reasoning',
                                     'unknown',
+                                    'media',
+                                    'unpriced',
                                     'first',
                                     'P95',
                                 ].map((k) => (
@@ -436,6 +440,8 @@ function Analysis() {
                                         r.Cached,
                                         r.Reasoning,
                                         r.Unknown,
+                                        r.Media,
+                                        r.Unpriced,
                                     ].map((n, i) => (
                                         <td key={i} className="px-2">
                                             {num(n)}

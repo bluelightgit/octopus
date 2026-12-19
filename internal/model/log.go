@@ -28,6 +28,7 @@ type ChannelAttempt struct {
 }
 
 type RelayLog struct {
+	Unpriced        bool   `json:"unpriced,omitempty"`
 	Protocol        string `json:"protocol,omitempty"`
 	Outcome         string `json:"outcome,omitempty"`
 	ResponseID      string `json:"response_id,omitempty"`

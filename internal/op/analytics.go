@@ -9,16 +9,22 @@ import (
 )
 
 type Breakdown struct {
-	Name                              string
-	Calls, Failures, Retries, Unknown int
-	Input, Output, Cached, Reasoning  int64
-	Cost                              float64
-	FirstMs, P95                      int
-	samples                           []int
+	Name                                               string
+	Calls, Failures, Retries, Unknown, Media, Unpriced int
+	Input, Output, Cached, Reasoning                   int64
+	Cost                                               float64
+	FirstMs, P95                                       int
+	samples                                            []int
 }
 
 func (b *Breakdown) add(row model.RelayLog) {
 	b.Calls++
+	if row.MediaBodySummary {
+		b.Media++
+	}
+	if row.Unpriced {
+		b.Unpriced++
+	}
 	if row.Error != "" || row.Outcome != "" && row.Outcome != "completed" {
 		b.Failures++
 	}
@@ -39,8 +45,10 @@ func (b *Breakdown) add(row model.RelayLog) {
 
 // Analyze recent logs without fetching archived content, prompts or responses.
 func Analyze(ctx context.Context, days int, group string) ([]*Breakdown, error) {
+	return AnalyzeSince(ctx, time.Now().Add(-time.Duration(days)*24*time.Hour).Unix(), group)
+}
+func AnalyzeSince(ctx context.Context, start int64, group string) ([]*Breakdown, error) {
 	const limit = 10000
-	start := time.Now().Add(-time.Duration(days) * 24 * time.Hour).Unix()
 	rows := make([]model.RelayLog, 0)
 	relayLogFlushLock.RLock()
 	defer relayLogFlushLock.RUnlock()
@@ -53,7 +61,7 @@ func Analyze(ctx context.Context, days int, group string) ([]*Breakdown, error) 
 	relayLogCacheLock.Unlock()
 	if enabled, _ := SettingGetBool(model.SettingKeyRelayLogKeepEnabled); enabled && len(rows) < limit {
 		var more []model.RelayLog
-		err := db.GetReadDB().WithContext(ctx).Select("actual_model_name", "request_model_name", "channel_name", "request_api_key_name", "protocol", "outcome", "usage_known", "input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens", "session_trace_id", "ftut", "cost", "total_attempts", "error").Where("time>=?", start).Order("id DESC").Limit(limit - len(rows)).Find(&more).Error
+		err := db.GetReadDB().WithContext(ctx).Select("unpriced", "media_body_summary", "actual_model_name", "request_model_name", "channel_name", "request_api_key_name", "protocol", "outcome", "usage_known", "input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens", "session_trace_id", "ftut", "cost", "total_attempts", "error").Where("time>=?", start).Order("id DESC").Limit(limit - len(rows)).Find(&more).Error
 		if err != nil {
 			return nil, err
 		}

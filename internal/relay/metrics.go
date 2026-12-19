@@ -472,6 +472,7 @@ func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, dur
 	relayLog.InputTokens = int(m.Stats.InputToken)
 	relayLog.OutputTokens = int(m.Stats.OutputToken)
 	relayLog.Cost = m.Stats.TotalCost()
+	relayLog.Unpriced = relayLog.UsageKnown && price.GetLLMPrice(actualModel) == nil
 	requestCapture, responseCapture := m.requestBodyCapture, m.responseBodyCapture
 	mediaSummary := m.skipBodyCapture.Load()
 	if mediaSummary {
