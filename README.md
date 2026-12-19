@@ -337,6 +337,10 @@ Groups aggregate multiple channels into a unified external model name.
 | 🎲 **Random** | Randomly selects an available channel for each request |
 | 🛡️ **Failover** | Prioritizes high-priority channels, switches to lower priority only on failure |
 | ⚖️ **Weighted** | Distributes requests based on configured channel weights |
+| Least active, Fast start, Throughput | Rank routes using current load, recent first output times or output tokens per second |
+| Price, Reliability, Balanced | Prefer lower configured prices, lower recent failure rates or a combination of price, load, latency and reliability |
+
+The [operations guide](docs/gateway-operations.md) covers per-generation WebSocket accounting, background response recovery, live monitoring, quotas and optional daily snapshots.
 
 > 💡 **Example**: Create a group named `gpt-4o`, add multiple providers' GPT-4o channels to it, then access all channels via a unified `model: gpt-4o`.
 
