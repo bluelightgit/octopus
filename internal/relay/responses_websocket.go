@@ -139,7 +139,9 @@ func HandleResponsesWebsocket(c *gin.Context) {
 		return
 	}
 	mediaLimit, maxCost := c.GetInt("media_daily_limit"), c.GetFloat64("api_key_max_cost")
-	requestContext := c.Request.Context()
+	requestContext, closeSocket := context.WithCancel(c.Request.Context())
+	defer closeSocket()
+	c.Request = c.Request.WithContext(requestContext)
 	validateMedia := func() error {
 		status, message := mediaRequestQuotaError(requestContext, apiKeyID, mediaLimit, maxCost)
 		if status != 0 {
@@ -182,7 +184,7 @@ func HandleResponsesWebsocket(c *gin.Context) {
 		first = relayResponsesPreludeTimeout
 	}
 	stopAccepting := time.Now().Add(session.maxLifetime - min(5*time.Second, session.maxLifetime/10))
-	turns := &wsTurns{parent: requestContext, firstTimeout: first, session: session, ctx: context.WithoutCancel(requestContext), initial: metrics}
+	turns := &wsTurns{cancel: closeSocket, parent: requestContext, firstTimeout: first, session: session, ctx: context.WithoutCancel(requestContext), initial: metrics}
 	session.turns = turns
 	session.prepareClientFrame = func(kind int, payload []byte) ([]byte, error) {
 		if kind != websocket.TextMessage || detectResponsesWebsocketEventType(payload) != "response.create" {

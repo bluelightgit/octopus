@@ -35,6 +35,7 @@ var (
 
 // RelayMetrics 负责最终的日志收集与持久化
 type RelayMetrics struct {
+	live                          *liveEntry
 	Protocol, Outcome, ResponseID string
 
 	APIKeyID       int
@@ -115,6 +116,7 @@ func (m *RelayMetrics) RecordUpstreamEvent(t time.Time) {
 	if m == nil {
 		return
 	}
+	m.touchLive()
 	m.UpstreamEventCount++
 	if m.UpstreamFirstEventTime.IsZero() {
 		m.UpstreamFirstEventTime = t

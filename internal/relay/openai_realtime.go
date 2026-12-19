@@ -69,6 +69,8 @@ func forwardOpenAIRealtime(c *gin.Context, group dbmodel.Group, requestModel str
 	defer endRelayActivity()
 	metrics := newRelayMetrics(apiKeyID, requestModel, nil, true)
 	metrics.ClientIP = c.ClientIP()
+	defer track(c, metrics, "websocket")()
+	ctx = c.Request.Context()
 	metrics.setMediaRequest(c.Request, "websocket")
 	metrics.archiveMediaWebSocket()
 	defer metrics.discardBodyCaptures()
@@ -83,6 +85,7 @@ func forwardOpenAIRealtime(c *gin.Context, group dbmodel.Group, requestModel str
 	var retryAfter string
 	for ok && ctx.Err() == nil {
 		metrics.ActualModel = iter.Item().ModelName
+		metrics.routeLive(candidate.channel.ID, candidate.channel.Name, metrics.ActualModel)
 		metrics.mediaResponse = mediaLogResponse{}
 		span := iter.StartAttempt(candidate.channel.ID, candidate.key.ID, candidate.channel.Name)
 		upstream, response, err := dialOpenAIRealtime(ctx, c, candidate, metrics.ActualModel)

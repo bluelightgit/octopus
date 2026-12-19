@@ -117,6 +117,11 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	} else if conversationAffinity != nil {
 		metrics.SessionTraceID = conversationAffinity.SessionTraceID
 	}
+	protocol := "http"
+	if internalRequest.Stream != nil && *internalRequest.Stream {
+		protocol = "sse"
+	}
+	defer track(c, metrics, protocol)()
 	defer metrics.discardBodyCaptures()
 	if usesMedia {
 		metrics.setMediaRequest(c.Request, "http")
@@ -430,6 +435,7 @@ type streamFailureEmitter interface {
 
 // attempt 统一管理一次通道尝试的完整生命周期
 func (ra *relayAttempt) attempt() attemptResult {
+	ra.metrics.routeLive(ra.channel.ID, ra.channel.Name, ra.internalRequest.Model)
 	span := ra.iter.StartAttempt(ra.channel.ID, ra.usedKey.ID, ra.channel.Name)
 	ra.tracef("attempt_forward: channel=%s stream=%t", ra.channel.Name, ra.isStreamRequest())
 

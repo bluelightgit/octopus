@@ -106,6 +106,9 @@ func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmo
 	}
 	metrics := newRelayMetrics(apiKeyID, body.model, nil, true)
 	metrics.ClientIP = c.ClientIP()
+	c.Request = c.Request.WithContext(ctx)
+	defer track(c, metrics, "http")()
+	ctx = c.Request.Context()
 	metrics.setMediaRequest(c.Request, "http")
 	metrics.archiveMediaHTTP(c, archive, captureMedia)
 	defer metrics.discardBodyCaptures()
@@ -118,6 +121,7 @@ func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmo
 
 	for ok {
 		metrics.ActualModel = iter.Item().ModelName
+		metrics.routeLive(candidate.channel.ID, candidate.channel.Name, metrics.ActualModel)
 		metrics.mediaResponse = mediaLogResponse{}
 		span := iter.StartAttempt(candidate.channel.ID, candidate.key.ID, candidate.channel.Name)
 		upstream, err := sendOpenAIMedia(ctx, c.Request.Header, endpoint, candidate, body, metrics.ActualModel)

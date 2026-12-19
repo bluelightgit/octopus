@@ -25,6 +25,7 @@ type wsTurn struct {
 	last    time.Time
 }
 type wsTurns struct {
+	cancel       context.CancelFunc
 	firstTimeout time.Duration
 	parent       context.Context
 
@@ -70,6 +71,12 @@ func (t *wsTurns) add(payload []byte, m *RelayMetrics) {
 	turn := &wsTurn{m: m, lane: e.StreamID, release: activity.BeginRelayRequest(), last: time.Now()}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.session.channel != nil {
+		stop := m.track("websocket", t.cancel)
+		m.routeLive(t.session.channel.ID, t.session.channel.Name, t.session.upstreamModel)
+		release := turn.release
+		turn.release = func() { stop(); release() }
+	}
 	t.pending = append(t.pending, turn)
 }
 
