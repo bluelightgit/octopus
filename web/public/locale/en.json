@@ -468,7 +468,8 @@
             "firstOutput": "Fast start",
             "throughput": "Throughput",
             "lowestPrice": "Price",
-            "reliability": "Reliability"
+            "reliability": "Reliability",
+            "balanced": "Balanced"
         },
         "protocolFamily": {
             "auto": "Auto Detect",

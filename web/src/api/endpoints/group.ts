@@ -28,6 +28,7 @@ export enum GroupMode {
     Throughput = 7,
     LowestPrice = 8,
     Reliability = 9,
+    Balanced = 10,
 }
 
 export enum GroupProtocolFamily {

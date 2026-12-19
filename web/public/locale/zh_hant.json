@@ -468,7 +468,8 @@
             "firstOutput": "首響優先",
             "throughput": "吞吐優先",
             "lowestPrice": "低價優先",
-            "reliability": "成功率優先"
+            "reliability": "成功率優先",
+            "balanced": "綜合調度"
         },
         "protocolFamily": {
             "auto": "自動識別",

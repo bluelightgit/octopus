@@ -16,6 +16,7 @@ const (
 	GroupModeThroughput  GroupMode = 7
 	GroupModeLowestPrice GroupMode = 8
 	GroupModeReliability GroupMode = 9
+	GroupModeBalanced    GroupMode = 10
 	GroupModeRoundRobin  GroupMode = 1 // 轮询：依次循环选择渠道
 	GroupModeRandom      GroupMode = 2 // 随机：每次随机选择一个渠道
 	GroupModeFailover    GroupMode = 3 // 故障转移：按优先级选择，失败时降级到下一个

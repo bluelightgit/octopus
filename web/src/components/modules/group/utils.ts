@@ -13,6 +13,7 @@ export const MODE_LABELS: Record<GroupMode, string> = {
     [GroupMode.Throughput]: 'throughput',
     [GroupMode.LowestPrice]: 'lowestPrice',
     [GroupMode.Reliability]: 'reliability',
+    [GroupMode.Balanced]: 'balanced',
 } as const;
 
 export function normalizeKey(value: string) {
