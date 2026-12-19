@@ -214,7 +214,7 @@ func HandleResponsesWebsocket(c *gin.Context) {
 			return nil, errors.New("model changed, open another connection")
 		}
 		key, err := op.APIKeyGet(apiKeyID, requestContext)
-		if err != nil || !key.Enabled || key.ExpireAt > 0 && key.ExpireAt < time.Now().Unix() || key.SupportedModels != "" && !containsTrimmedString(strings.Split(key.SupportedModels, ","), name) || key.MaxCost > 0 && op.StatsAPIKeyGet(apiKeyID).TotalCost() >= key.MaxCost {
+		if err != nil || key.APIKey != firstKey.APIKey || !key.Enabled || key.ExpireAt > 0 && key.ExpireAt < time.Now().Unix() || key.SupportedModels != "" && !containsTrimmedString(strings.Split(key.SupportedModels, ","), name) || key.MaxCost > 0 && op.StatsAPIKeyGet(apiKeyID).TotalCost() >= key.MaxCost {
 			return nil, errors.New("key unavailable or quota reached")
 		}
 		release, err := op.AdmitKey(requestContext, key, false)

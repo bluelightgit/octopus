@@ -111,3 +111,65 @@ func TestSameChannelRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestSocketChecksNewLimitsBeforeNextGeneration(t *testing.T) {
+	ctx := setupRelayTestEnv(t)
+	k := createRelayTestAPIKey(t, ctx)
+	up := websocket.Upgrader{}
+	seen := make(chan struct{}, 3)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, e := up.Upgrade(w, r, nil)
+		if e != nil {
+			return
+		}
+		defer c.Close()
+		for i := 0; i < 3; i++ {
+			if _, _, e = c.ReadMessage(); e != nil {
+				return
+			}
+			seen <- struct{}{}
+			_ = c.WriteJSON(map[string]any{"type": "response.completed", "response": map[string]any{"id": fmt.Sprint("resp_lim_", i), "usage": map[string]int{"input_tokens": 10, "output_tokens": 5}}})
+		}
+	}))
+	defer srv.Close()
+	ch := createRelayTestChannel(t, ctx, "quota", outbound.OutboundTypeOpenAIResponse, srv.URL)
+	g := createResponsesWebsocketGroup(t, ctx, "limits", true)
+	if err := op.GroupItemAdd(&model.GroupItem{GroupID: g.ID, ChannelID: ch.ID, ModelName: "native"}, ctx); err != nil {
+		t.Fatal(err)
+	}
+	gateway := newResponsesWebsocketTestServer(k.ID, "limits")
+	defer gateway.Close()
+	ws, _, err := websocket.DefaultDialer.Dial(websocketURLFromHTTP(gateway.URL), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	_ = ws.SetReadDeadline(time.Now().Add(3 * time.Second))
+	send := func() error {
+		if e := ws.WriteJSON(map[string]string{"type": "response.create", "model": "limits", "input": "hi"}); e != nil {
+			return e
+		}
+		_, _, e := ws.ReadMessage()
+		return e
+	}
+	if err := send(); err != nil {
+		t.Fatal(err)
+	}
+	k.MaxConcurrent = 1
+	if err := op.APIKeyUpdate(k, ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := send(); err != nil {
+		t.Fatal("previous generation did not release its slot", err)
+	}
+	k.DailyBudget = .001
+	if err := op.APIKeyUpdate(k, ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := op.SettleKey(k.ID, 0, .002); err != nil {
+		t.Fatal(err)
+	}
+	if err := send(); err == nil || len(seen) != 2 {
+		t.Fatal("forwarded despite budget", err, len(seen))
+	}
+}
