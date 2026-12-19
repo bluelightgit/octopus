@@ -546,8 +546,8 @@ export function GroupEditor({
                     </div>
 
                     {/* Mode */}
-                    <div className="flex gap-1">
-                        {([1, 2, 3, 4] as const).map((m) => (
+                    <div className="grid grid-cols-3 gap-1">
+                        {([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((m) => (
                             <button
                                 key={m}
                                 type="button"

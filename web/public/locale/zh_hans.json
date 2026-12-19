@@ -455,7 +455,12 @@
             "roundRobin": "轮询",
             "random": "随机",
             "failover": "故障转移",
-            "weighted": "加权分配"
+            "weighted": "加权分配",
+            "leastActive": "最少并发",
+            "firstOutput": "首响优先",
+            "throughput": "吞吐优先",
+            "lowestPrice": "低价优先",
+            "reliability": "成功率优先"
         },
         "protocolFamily": {
             "auto": "自动识别",

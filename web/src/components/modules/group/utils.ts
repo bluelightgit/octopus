@@ -8,6 +8,11 @@ export const MODE_LABELS: Record<GroupMode, string> = {
     [GroupMode.Random]: 'random',
     [GroupMode.Failover]: 'failover',
     [GroupMode.Weighted]: 'weighted',
+    [GroupMode.LeastActive]: 'leastActive',
+    [GroupMode.FirstOutput]: 'firstOutput',
+    [GroupMode.Throughput]: 'throughput',
+    [GroupMode.LowestPrice]: 'lowestPrice',
+    [GroupMode.Reliability]: 'reliability',
 } as const;
 
 export function normalizeKey(value: string) {

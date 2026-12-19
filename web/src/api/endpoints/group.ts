@@ -23,6 +23,11 @@ export enum GroupMode {
     Random = 2,
     Failover = 3,
     Weighted = 4,
+    LeastActive = 5,
+    FirstOutput = 6,
+    Throughput = 7,
+    LowestPrice = 8,
+    Reliability = 9,
 }
 
 export enum GroupProtocolFamily {

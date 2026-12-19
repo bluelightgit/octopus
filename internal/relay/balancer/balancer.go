@@ -20,6 +20,8 @@ type Balancer interface {
 // GetBalancer 根据模式返回对应的负载均衡器
 func GetBalancer(mode model.GroupMode) Balancer {
 	switch mode {
+	case model.GroupModeLeastActive, model.GroupModeFirstOutput, model.GroupModeThroughput, model.GroupModeLowestPrice, model.GroupModeReliability:
+		return Adaptive{mode}
 	case model.GroupModeRoundRobin:
 		return &RoundRobin{}
 	case model.GroupModeRandom:

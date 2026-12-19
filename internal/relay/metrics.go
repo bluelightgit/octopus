@@ -15,6 +15,7 @@ import (
 	"github.com/bluelightgit/octopus/internal/model"
 	"github.com/bluelightgit/octopus/internal/op"
 	"github.com/bluelightgit/octopus/internal/price"
+	"github.com/bluelightgit/octopus/internal/relay/balancer"
 	transformerModel "github.com/bluelightgit/octopus/internal/transformer/model"
 	"github.com/bluelightgit/octopus/internal/utils/log"
 )
@@ -336,6 +337,11 @@ func (m *RelayMetrics) Save(ctx context.Context, success bool, err error, attemp
 		default:
 			continue
 		}
+		first := 0
+		if !m.FirstTokenTime.IsZero() {
+			first = int(m.FirstTokenTime.Sub(m.StartTime).Milliseconds())
+		}
+		balancer.Observe(a, first, int(globalStats.OutputToken))
 		op.StatsChannelUpdate(a.ChannelID, sample)
 	}
 	if channelID > 0 {

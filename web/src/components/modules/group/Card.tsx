@@ -329,8 +329,8 @@ export function GroupCard({ group }: { group: Group }) {
             </header>
 
             {/* Mode: quick switch (no need to enter Edit) */}
-            <div className="flex gap-1 mb-3">
-                {([GroupMode.RoundRobin, GroupMode.Random, GroupMode.Failover, GroupMode.Weighted] as const).map((m) => (
+            <div className="grid grid-cols-3 gap-1 mb-3">
+                {([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((m) => (
                     <button
                         key={m}
                         type="button"

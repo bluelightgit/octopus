@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"crypto/rand"
+	"github.com/bluelightgit/octopus/internal/relay/balancer"
 	"github.com/gin-gonic/gin"
 	"sort"
 	"sync"
@@ -41,6 +42,7 @@ func (m *RelayMetrics) track(protocol string, cancel context.CancelFunc) func() 
 	return func() {
 		runtimeRequests.Lock()
 		delete(runtimeRequests.rows, row.ID)
+		balancer.ChangeLoad(row.ChannelID, row.Actual, -1)
 		runtimeRequests.Unlock()
 	}
 }
@@ -51,6 +53,8 @@ func (m *RelayMetrics) routeLive(channel int, name, actual string) {
 	runtimeRequests.Lock()
 	defer runtimeRequests.Unlock()
 	l := m.live
+	balancer.ChangeLoad(l.ChannelID, l.Actual, -1)
+	balancer.ChangeLoad(channel, actual, 1)
 	l.Channel = name
 	l.ChannelID = channel
 	l.Actual = actual

@@ -455,7 +455,12 @@
             "roundRobin": "Round Robin",
             "random": "Random",
             "failover": "Failover",
-            "weighted": "Weighted"
+            "weighted": "Weighted",
+            "leastActive": "Least active",
+            "firstOutput": "Fast start",
+            "throughput": "Throughput",
+            "lowestPrice": "Price",
+            "reliability": "Reliability"
         },
         "protocolFamily": {
             "auto": "Auto Detect",
