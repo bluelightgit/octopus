@@ -189,3 +189,18 @@ func ReleaseProbe(channelID, keyID int, modelName string) {
 		e.State = StateOpen
 	}
 }
+
+// CircuitStatus never consumes a half-open probe.
+func CircuitStatus(channel, key int, m string) (bool, time.Duration) {
+	v, ok := globalBreaker.Load(circuitKey(channel, key, m))
+	if !ok {
+		return false, 0
+	}
+	e := v.(*circuitEntry)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.State == StateClosed {
+		return false, 0
+	}
+	return true, max(0, GetCooldown(e.TripCount)-time.Since(e.LastFailureTime))
+}

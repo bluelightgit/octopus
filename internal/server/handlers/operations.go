@@ -12,6 +12,27 @@ import (
 
 func init() {
 	r := router.NewGroupRouter("/api/v1/operations").Use(middleware.Auth())
+	r.AddRoute(router.NewRoute("/health", "GET").Handle(func(c *gin.Context) {
+		rows, err := relay.Health(c.Request.Context())
+		if err != nil {
+			resp.Error(c, 500, "health unavailable")
+			return
+		}
+		resp.Success(c, rows)
+	}))
+	r.AddRoute(router.NewRoute("/probe", "POST").Use(middleware.RequireJSON()).Handle(func(c *gin.Context) {
+		var p relay.Probe
+		if c.ShouldBindJSON(&p) != nil {
+			resp.Error(c, 400, "invalid probe")
+			return
+		}
+		result, err := relay.RunProbe(c.Request.Context(), p)
+		if err != nil {
+			resp.Error(c, 400, "route unavailable or unsupported")
+			return
+		}
+		resp.Success(c, result)
+	}))
 	r.AddRoute(router.NewRoute("/analytics", "GET").Handle(func(c *gin.Context) {
 		days, _ := strconv.Atoi(c.Query("days"))
 		if days != 7 && days != 30 {
