@@ -1,5 +1,6 @@
 "use client"
 
+import {useTranslations} from 'next-intl'
 import { motion } from "motion/react"
 import { cn } from "@/lib/utils"
 import { useNavStore, type NavItem } from "@/components/modules/navbar"
@@ -8,6 +9,7 @@ import { usePreload } from "@/route/use-preload"
 import { ENTRANCE_VARIANTS } from "@/lib/animations/fluid-transitions"
 
 export function NavBar() {
+    const t=useTranslations("navbar")
     const { activeItem, setActiveItem } = useNavStore()
     const { preload } = usePreload()
 
@@ -30,11 +32,13 @@ export function NavBar() {
                     return (
                         <motion.button
                             key={route.id}
+                            title={t(route.id)}
+                            aria-label={t(route.id)}
                             type="button"
                             onClick={() => setActiveItem(route.id as NavItem)}
                             onMouseEnter={() => preload(route.id)}
                             className={cn(
-                                "relative p-2 md:p-3 rounded-2xl z-20",
+                                "relative p-1.5 sm:p-2 md:p-3 rounded-2xl z-20",
                                 isActive ? "text-sidebar-primary-foreground" : "text-sidebar-foreground/60 hover:bg-sidebar-accent"
                             )}
                             initial={{ opacity: 0, scale: 0.8 }}
