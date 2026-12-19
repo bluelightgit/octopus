@@ -268,13 +268,22 @@ func RunProbe(ctx context.Context, p Probe) (result ProbeResult, err error) {
 			if !strings.HasPrefix(line, "data:") {
 				continue
 			}
-			if strings.Contains(line, "response.failed") || strings.Contains(line, "\"error\"") {
+			data := strings.TrimSpace(line[5:])
+			var event struct {
+				Type       string
+				Error      any
+				Candidates []struct{ FinishReason string }
+			}
+			if data != "[DONE]" && json.Unmarshal([]byte(data), &event) != nil {
+				continue
+			}
+			if event.Type == "response.failed" || event.Type == "error" || event.Error != nil {
 				return result, nil
 			}
 			if result.FirstMS == 0 {
 				result.FirstMS = time.Since(start).Milliseconds()
 			}
-			if strings.Contains(line, "[DONE]") || strings.Contains(line, "response.completed") || strings.Contains(line, "message_stop") || strings.Contains(line, "finishReason") {
+			if data == "[DONE]" || event.Type == "response.completed" || event.Type == "message_stop" || len(event.Candidates) > 0 && event.Candidates[0].FinishReason != "" {
 				result.OK = true
 				break
 			}

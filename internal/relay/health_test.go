@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -16,6 +17,11 @@ func TestHealthManualProbe(t *testing.T) {
 		}
 		if r.Header.Get("Authorization") != "Bearer upstream-key" {
 			t.Error("bad credential")
+		}
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), `"stream":true`) {
+			io.WriteString(w, `data: {"type":"response.completed","response":{"error":null}}`+"\n\n")
+			return
 		}
 		io.WriteString(w, "{\"output\":[]}")
 	}))
@@ -29,6 +35,10 @@ func TestHealthManualProbe(t *testing.T) {
 	p := Probe{Group: "probe", Mode: "HTTP", Member: rows[0].Member, KeyID: rows[0].KeyID}
 	res, err := RunProbe(ctx, p)
 	if err != nil || !res.OK {
+		t.Fatal(res, err)
+	}
+	p.Mode = "SSE"
+	if res, err := RunProbe(ctx, p); err != nil || !res.OK {
 		t.Fatal(res, err)
 	}
 	p.Endpoint = 32

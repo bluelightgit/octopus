@@ -445,6 +445,8 @@ func groupRefreshCache(ctx context.Context) error {
 		Find(&groups).Error; err != nil {
 		return err
 	}
+	groupCache.Clear()
+	groupMap.Clear()
 	for _, group := range groups {
 		syncGroupRouteAffinityFields(&group)
 		groupCache.Set(group.ID, group)
