@@ -17,6 +17,7 @@ type DBDump struct {
 	GroupItems        []GroupItem        `json:"group_items,omitempty"`
 	LLMInfos          []LLMInfo          `json:"llm_infos,omitempty"`
 	APIKeys           []APIKey           `json:"api_keys,omitempty"`
+	APIKeySpends      []APIKeySpend      `json:"api_key_spends,omitempty"`
 	APIKeyMediaUsages []APIKeyMediaUsage `json:"api_key_media_usages,omitempty"`
 	Settings          []Setting          `json:"settings,omitempty"`
 
