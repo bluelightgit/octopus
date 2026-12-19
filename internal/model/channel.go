@@ -56,6 +56,7 @@ type ChannelKey struct {
 	ChannelID        int     `json:"channel_id"`
 	Enabled          bool    `json:"enabled" gorm:"default:true"`
 	ChannelKey       string  `json:"channel_key"`
+	RetryUntil       int64   `json:"retry_until,omitempty"`
 	StatusCode       int     `json:"status_code"`
 	LastUseTimeStamp int64   `json:"last_use_time_stamp"`
 	TotalCost        float64 `json:"total_cost"`
@@ -227,10 +228,8 @@ func (c *Channel) GetChannelKey() ChannelKey {
 		if !k.Enabled || k.ChannelKey == "" {
 			continue
 		}
-		if k.StatusCode == 429 && k.LastUseTimeStamp > 0 {
-			if nowSec-k.LastUseTimeStamp < int64(5*time.Minute/time.Second) {
-				continue
-			}
+		if k.CoolingDown(nowSec) {
+			continue
 		}
 		if !bestSet || k.TotalCost < bestCost {
 			best = k
@@ -243,4 +242,11 @@ func (c *Channel) GetChannelKey() ChannelKey {
 		return ChannelKey{}
 	}
 	return best
+}
+
+func (k ChannelKey) CoolingDown(now int64) bool {
+	if k.RetryUntil > 0 {
+		return now < k.RetryUntil
+	}
+	return k.StatusCode == 429 && k.LastUseTimeStamp > 0 && now-k.LastUseTimeStamp < 300
 }

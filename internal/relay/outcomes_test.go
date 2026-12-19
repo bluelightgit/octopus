@@ -27,3 +27,21 @@ func TestFaultClassification(t *testing.T) {
 		t.Fatal("retry policy")
 	}
 }
+
+func TestAlternateScope(t *testing.T) {
+	first := dbmodel.ChannelKey{ID: 1, ChannelKey: "a", Enabled: true}
+	second := dbmodel.ChannelKey{ID: 2, ChannelKey: "b", Enabled: true}
+	ch := &dbmodel.Channel{Keys: []dbmodel.ChannelKey{first, second}, BaseUrls: []dbmodel.BaseUrl{{URL: "a"}, {URL: "b"}}}
+	a := newAlternates(ch, first, "a", 0)
+	k, url, ok := a.next(first, "a", 429)
+	if !ok || k.ID != 2 || url != "a" {
+		t.Fatal("expected key switch")
+	}
+	k, url, ok = a.next(k, url, 503)
+	if !ok || k.ID != 2 || url != "b" {
+		t.Fatal("expected URL switch")
+	}
+	if _, _, ok := newAlternates(ch, first, "a", 1).next(first, "a", 401); ok {
+		t.Fatal("switched fixed key")
+	}
+}

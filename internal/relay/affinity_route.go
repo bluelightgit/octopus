@@ -62,7 +62,7 @@ func findPinnedChannelKey(channel *dbmodel.Channel, keyID int) (dbmodel.ChannelK
 		if key.ID != keyID || !key.Enabled || key.ChannelKey == "" {
 			continue
 		}
-		if key.StatusCode == 429 && key.LastUseTimeStamp > 0 && nowSec-key.LastUseTimeStamp < int64(5*time.Minute/time.Second) {
+		if key.CoolingDown(nowSec) {
 			return dbmodel.ChannelKey{}, false
 		}
 		return key, true

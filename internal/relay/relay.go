@@ -303,6 +303,23 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 
 			attemptStarted = true
 			result := ra.attempt()
+			if !result.Success && !result.NonRetryable && !result.Written && !usesMedia && !responsesStateful.BlocksCrossRouteFailover() && !conversationAffinity.BlocksCrossRouteFailover() {
+				retries := newAlternates(channel, usedKey, selectedBaseURL, grantKeyID)
+				for !result.Success && !result.NonRetryable && !result.Written {
+					nextKey, nextURL, ok := retries.next(ra.usedKey, ra.selectedBaseURL, ra.usedKey.StatusCode)
+					if !ok {
+						break
+					}
+					if nextKey.ID != ra.usedKey.ID && activeIter.SkipCircuitBreak(channel.ID, nextKey.ID, channel.Name) {
+						break
+					}
+					ra.usedKey = nextKey
+					ra.selectedBaseURL = nextURL
+					ra.outAdapter = outbound.Get(channel.Type)
+					ra.tracef("retry_channel: key_id=%d url=%s", nextKey.ID, normalizeAffinityBaseURL(nextURL))
+					result = ra.attempt()
+				}
+			}
 			if result.Success {
 				metrics.Save(c.Request.Context(), true, nil, mergeAttempts(primaryIter, fallbackIter, activeIter))
 				return
@@ -420,6 +437,11 @@ func (ra *relayAttempt) attempt() attemptResult {
 	statusCode, fwdErr := ra.forward()
 
 	// 更新 channel key 状态
+	ra.usedKey.RetryUntil = 0
+	var upstreamErr upstreamHTTPError
+	if errors.As(fwdErr, &upstreamErr) {
+		ra.usedKey.RetryUntil = retryUntil(statusCode, upstreamErr.RetryAfter)
+	}
 	ra.usedKey.StatusCode = statusCode
 	ra.usedKey.LastUseTimeStamp = time.Now().Unix()
 

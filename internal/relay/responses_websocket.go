@@ -408,57 +408,76 @@ func establishResponsesWebsocketSessionWithDialer(ctx context.Context, c *gin.Co
 			continue
 		}
 
-		upstreamURL, err := buildResponsesWebsocketURL(selectedBaseURL, c.Request.URL.RawQuery)
-		if err != nil {
-			iter.Skip(channel.ID, usedKey.ID, channel.Name, err.Error())
-			lastErr = err
-			continue
-		}
+		alternates := newAlternates(channel, usedKey, selectedBaseURL, grantKeyID)
+		for {
+			upstreamURL, err := buildResponsesWebsocketURL(selectedBaseURL, c.Request.URL.RawQuery)
+			if err != nil {
+				iter.Skip(channel.ID, usedKey.ID, channel.Name, err.Error())
+				lastErr = err
+				break
+			}
 
-		headers := buildResponsesWebsocketHeaders(c.Request.Header, usedKey.ChannelKey, channel.CustomHeader)
-		span := iter.StartAttempt(channel.ID, usedKey.ID, channel.Name)
-		metrics.RecordExecutionTrace(fmt.Sprintf("ws_connect_attempt: channel=%s upstream_model=%s base_url=%s key_id=%d", channel.Name, item.ModelName, normalizeAffinityBaseURL(selectedBaseURL), usedKey.ID))
+			headers := buildResponsesWebsocketHeaders(c.Request.Header, usedKey.ChannelKey, channel.CustomHeader)
+			span := iter.StartAttempt(channel.ID, usedKey.ID, channel.Name)
+			metrics.RecordExecutionTrace(fmt.Sprintf("ws_connect_attempt: channel=%s upstream_model=%s base_url=%s key_id=%d", channel.Name, item.ModelName, normalizeAffinityBaseURL(selectedBaseURL), usedKey.ID))
 
-		upstreamConn, response, err := dialer.DialContext(ctx, upstreamURL, headers)
-		if response != nil && metrics != nil {
-			metrics.setMediaResponseHeaders(response)
-		}
-		if err != nil {
-			statusCode := 0
-			message := err.Error()
-			if response != nil {
-				statusCode = response.StatusCode
-				if response.Body != nil {
-					body, _ := io.ReadAll(io.LimitReader(response.Body, 16*1024))
-					_ = response.Body.Close()
-					if trimmed := strings.TrimSpace(string(body)); trimmed != "" {
-						message = fmt.Sprintf("%s; body=%s", message, trimmed)
+			upstreamConn, response, err := dialer.DialContext(ctx, upstreamURL, headers)
+			if response != nil && metrics != nil {
+				metrics.setMediaResponseHeaders(response)
+			}
+			if err != nil {
+				statusCode := 0
+				message := err.Error()
+				if response != nil {
+					statusCode = response.StatusCode
+					if response.Body != nil {
+						body, _ := io.ReadAll(io.LimitReader(response.Body, 16*1024))
+						_ = response.Body.Close()
+						if trimmed := strings.TrimSpace(string(body)); trimmed != "" {
+							message = fmt.Sprintf("%s; body=%s", message, trimmed)
+						}
 					}
 				}
+				span.End(dbmodel.AttemptFailed, statusCode, message)
+				if isProviderFault(statusCode, err) {
+					balancer.RecordFailure(channel.ID, usedKey.ID, iter.CircuitModel())
+				} else {
+					balancer.ReleaseProbe(channel.ID, usedKey.ID, iter.CircuitModel())
+				}
+				if response != nil {
+					usedKey.RetryUntil = retryUntil(statusCode, response.Header.Get("Retry-After"))
+				}
+
+				usedKey.StatusCode = statusCode
+				usedKey.LastUseTimeStamp = time.Now().Unix()
+				op.ChannelKeyUpdate(usedKey, 0)
+				lastErr = fmt.Errorf("channel %s failed: %s", channel.Name, message)
+				if responsesStateful.BlocksCrossRouteFailover() || ctx.Err() != nil {
+					break
+				}
+				next, target, ok := alternates.next(usedKey, selectedBaseURL, statusCode)
+				if !ok || (next.ID != usedKey.ID && iter.SkipCircuitBreak(channel.ID, next.ID, channel.Name)) {
+					break
+				}
+				usedKey = next
+				selectedBaseURL = target
+				continue
 			}
-			span.End(dbmodel.AttemptFailed, statusCode, message)
-			balancer.RecordFailure(channel.ID, usedKey.ID, iter.CircuitModel())
 
-			usedKey.StatusCode = statusCode
-			usedKey.LastUseTimeStamp = time.Now().Unix()
-			op.ChannelKeyUpdate(usedKey, 0)
-			lastErr = fmt.Errorf("channel %s failed: %s", channel.Name, message)
-			continue
+			return &responsesWebsocketSession{
+				groupID:           group.ID,
+				channelGrantID:    item.ChannelGrantID,
+				channel:           channel,
+				usedKey:           usedKey,
+				selectedBaseURL:   selectedBaseURL,
+				upstreamConn:      upstreamConn,
+				upstreamModel:     item.ModelName,
+				maxLifetime:       channel.GetResponsesWebsocketMaxLifetime(),
+				responsesStateful: responsesStateful,
+				iter:              iter,
+				span:              span,
+			}, nil
 		}
-
-		return &responsesWebsocketSession{
-			groupID:           group.ID,
-			channelGrantID:    item.ChannelGrantID,
-			channel:           channel,
-			usedKey:           usedKey,
-			selectedBaseURL:   selectedBaseURL,
-			upstreamConn:      upstreamConn,
-			upstreamModel:     item.ModelName,
-			maxLifetime:       channel.GetResponsesWebsocketMaxLifetime(),
-			responsesStateful: responsesStateful,
-			iter:              iter,
-			span:              span,
-		}, nil
 	}
 
 	if responsesStateful != nil && responsesStateful.HasPinnedRoute() && responsesStateful.BlocksCrossRouteFailover() && !matchedPinnedRoute {

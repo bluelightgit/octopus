@@ -92,6 +92,7 @@ func ChannelKeyUpdate(key model.ChannelKey, costDelta float64) error {
 	if !ok {
 		return fmt.Errorf("channel key not found")
 	}
+	current.RetryUntil = key.RetryUntil
 	current.StatusCode = key.StatusCode
 	current.LastUseTimeStamp = key.LastUseTimeStamp
 	current.TotalCost += costDelta
