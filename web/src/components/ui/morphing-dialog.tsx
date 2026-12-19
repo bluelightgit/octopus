@@ -169,7 +169,7 @@ function MorphingDialogContent({
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || document.querySelector('[data-slot="dialog-content"], [data-slot="select-content"], [data-slot="popover-content"]')) return;
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !document.querySelector('[role="tooltip"]')) {
         setIsOpen(false);
       }
       if (event.key === 'Tab') {

@@ -462,7 +462,14 @@ function APIKeyFormOverlay({
         <Dialog.Root open onOpenChange={open => { if (!open && !isPending) onClose(); }}>
             <Dialog.Portal>
                 <Dialog.Overlay className="fixed inset-0 z-50 bg-white/40 backdrop-blur-xs dark:bg-black/40" />
-                <Dialog.Content asChild aria-describedby={undefined} data-slot="dialog-content">
+                <Dialog.Content
+                    asChild
+                    aria-describedby={undefined}
+                    data-slot="dialog-content"
+                    onEscapeKeyDown={event => {
+                        if (document.querySelector('[role="tooltip"]')) event.preventDefault();
+                    }}
+                >
                     <motion.div
                         layoutId={layoutId}
                         className="fixed left-1/2 top-1/2 z-50 max-h-[80dvh] w-[min(420px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain rounded-3xl border border-border bg-card p-5 shadow-lg"
