@@ -1,10 +1,12 @@
 package relay
 
 import (
+	"github.com/bluelightgit/octopus/internal/model"
 	"github.com/bluelightgit/octopus/internal/op"
 	"github.com/bluelightgit/octopus/internal/transformer/outbound"
 	"github.com/gin-gonic/gin"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -61,4 +63,31 @@ func TestResponseOperationsIsolationAndCursor(t *testing.T) {
 	call("DELETE", "/resp_1", 200, "/resp_1")
 	call("GET", "/resp_1", 404, "")
 
+}
+
+func TestConcurrentBackgroundUsageClaim(t *testing.T) {
+	ctx := setupRelayTestEnv(t)
+	k := createRelayTestAPIKey(t, ctx)
+	if err := op.LLMCreate(model.LLMInfo{Name: "priced-test", LLMPrice: model.LLMPrice{Input: 5, CacheRead: 2, Output: 10}}, ctx); err != nil {
+		t.Fatal(err)
+	}
+	events := make(chan float64, 6)
+	var jobs []*RelayMetrics
+	for i := 0; i < 6; i++ {
+		m := NewRelayMetrics(k.ID, "alias", nil)
+		m.ActualModel = "priced-test"
+		m.bindResponse(1, affinityRoute{ChannelID: 1, ChannelKeyID: 1}, "priced-test", "resp_same")
+		m.readResponsesUsage([]byte(`{"response":{"usage":{"input_tokens":100,"output_tokens":25,"input_tokens_details":{"cached_tokens":50}}}}`))
+		jobs = append(jobs, m)
+	}
+	for _, m := range jobs {
+		go func() { m.reserveUsage(); events <- m.Stats.TotalCost() }()
+	}
+	var cost float64
+	for range jobs {
+		cost += <-events
+	}
+	if math.Abs(cost-.0006) > .00000001 {
+		t.Fatalf("duplicate or missing costs %.9f", cost)
+	}
 }

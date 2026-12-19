@@ -28,15 +28,18 @@ type ChannelAttempt struct {
 }
 
 type RelayLog struct {
-	Unpriced        bool   `json:"unpriced,omitempty"`
-	Protocol        string `json:"protocol,omitempty"`
-	Outcome         string `json:"outcome,omitempty"`
-	ResponseID      string `json:"response_id,omitempty"`
-	UsageKnown      bool   `json:"usage_known"`
-	CachedTokens    int64  `json:"cached_tokens"`
-	ReasoningTokens int64  `json:"reasoning_tokens"`
-	ID              int64  `json:"id" gorm:"primaryKey;autoIncrement:false;index:idx_relay_logs_session,priority:2;index:idx_relay_logs_client_ip,priority:2;index:idx_relay_logs_channel,priority:2"` // Snowflake ID
-	ChannelId       int    `json:"channel" gorm:"index:idx_relay_logs_channel,priority:1"`                                                                                                             // 实际使用的渠道ID
+	CacheReadCost    float64 `json:"cache_read_cost"`
+	CacheWriteCost   float64 `json:"cache_write_cost"`
+	CacheWriteTokens int64   `json:"cache_write_tokens"`
+	Unpriced         bool    `json:"unpriced,omitempty"`
+	Protocol         string  `json:"protocol,omitempty"`
+	Outcome          string  `json:"outcome,omitempty"`
+	ResponseID       string  `json:"response_id,omitempty"`
+	UsageKnown       bool    `json:"usage_known"`
+	CachedTokens     int64   `json:"cached_tokens"`
+	ReasoningTokens  int64   `json:"reasoning_tokens"`
+	ID               int64   `json:"id" gorm:"primaryKey;autoIncrement:false;index:idx_relay_logs_session,priority:2;index:idx_relay_logs_client_ip,priority:2;index:idx_relay_logs_channel,priority:2"` // Snowflake ID
+	ChannelId        int     `json:"channel" gorm:"index:idx_relay_logs_channel,priority:1"`                                                                                                             // 实际使用的渠道ID
 
 	Time                     int64            `json:"time" gorm:"index:idx_relay_logs_time"`                 // 时间戳（秒）
 	RequestModelName         string           `json:"request_model_name"`                                    // 请求模型名称

@@ -766,7 +766,7 @@
         "reasoning": "推理",
         "unknown": "用量未知",
         "first": "平均首响",
-        "usageNote": "按所选时段内最近 10,000 条请求日志统计。缓存和推理已包含在输入、输出中。P95 为首个有效输出耗时的第 95 百分位。",
+        "usageNote": "按时段内最近 10,000 条日志统计。缓存费用已计入总额，旧日志缺少的费用明细按 0 展示。P95 为首个有效输出耗时的第 95 百分位。",
         "unpriced": "未定价",
         "media": "媒体请求",
         "automation": "自动维护",
@@ -795,6 +795,9 @@
         "connections": "WebSocket 连接",
         "lastFailure": "上次失败",
         "idle": "空闲连接",
-        "latency": "首响"
+        "latency": "首响",
+        "readCost": "缓存读取费用",
+        "writeCost": "缓存写入费用",
+        "writeTokens": "缓存写入 Token"
     }
 }

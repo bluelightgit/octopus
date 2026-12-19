@@ -455,6 +455,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 		// ====== 成功 ======
 		ra.collectResponse()
 		ra.conversationAffinity.rememberSessionResponse(ra.apiKeyID, ra.groupID, ra.requestModel, ra.metrics.InternalResponse)
+		ra.metrics.reserveUsage()
 		costDelta := ra.metrics.Stats.TotalCost()
 		op.ChannelKeyUpdate(ra.usedKey, costDelta)
 
@@ -493,7 +494,8 @@ func (ra *relayAttempt) attempt() attemptResult {
 	}
 
 	// ====== 失败 ======
-	op.ChannelKeyUpdate(ra.usedKey, 0)
+	ra.metrics.reserveUsage()
+	op.ChannelKeyUpdate(ra.usedKey, ra.metrics.Stats.TotalCost())
 	ra.metrics.noteLiveFailure(statusCode)
 	logError := ra.metrics.relayLogError(fwdErr)
 	span.End(dbmodel.AttemptFailed, statusCode, logError)
@@ -1358,6 +1360,14 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 				writeChunk(data)
 			}
 
+			if terminal && responsesPassthrough {
+				switch responsesProgress.EventType {
+				case "response.incomplete":
+					ra.metrics.Outcome = "incomplete"
+				case "response.cancelled":
+					ra.metrics.Outcome = "cancelled"
+				}
+			}
 			if terminal && ra.shouldStopAfterStreamTerminal() {
 				ra.tracef("stream_terminal_return: event#%d", streamEventIndex)
 				_ = response.Body.Close()

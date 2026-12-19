@@ -9,6 +9,8 @@ import (
 )
 
 type Breakdown struct {
+	CacheReadCost, CacheWriteCost                      float64
+	CacheWriteTokens                                   int64
 	Name                                               string
 	Calls, Failures, Retries, Unknown, Media, Unpriced int
 	Input, Output, Cached, Reasoning                   int64
@@ -35,6 +37,9 @@ func (b *Breakdown) add(row model.RelayLog) {
 	b.Input += int64(row.InputTokens)
 	b.Output += int64(row.OutputTokens)
 	b.Cached += row.CachedTokens
+	b.CacheReadCost += row.CacheReadCost
+	b.CacheWriteCost += row.CacheWriteCost
+	b.CacheWriteTokens += row.CacheWriteTokens
 	b.Reasoning += row.ReasoningTokens
 	b.Cost += row.Cost
 	if row.Ftut > 0 {
@@ -61,7 +66,7 @@ func AnalyzeSince(ctx context.Context, start int64, group string) ([]*Breakdown,
 	relayLogCacheLock.Unlock()
 	if enabled, _ := SettingGetBool(model.SettingKeyRelayLogKeepEnabled); enabled && len(rows) < limit {
 		var more []model.RelayLog
-		err := db.GetReadDB().WithContext(ctx).Select("unpriced", "media_body_summary", "actual_model_name", "request_model_name", "channel_name", "request_api_key_name", "protocol", "outcome", "usage_known", "input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens", "session_trace_id", "ftut", "cost", "total_attempts", "error").Where("time>=?", start).Order("id DESC").Limit(limit - len(rows)).Find(&more).Error
+		err := db.GetReadDB().WithContext(ctx).Select("cache_read_cost", "cache_write_cost", "cache_write_tokens", "unpriced", "media_body_summary", "actual_model_name", "request_model_name", "channel_name", "request_api_key_name", "protocol", "outcome", "usage_known", "input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens", "session_trace_id", "ftut", "cost", "total_attempts", "error").Where("time>=?", start).Order("id DESC").Limit(limit - len(rows)).Find(&more).Error
 		if err != nil {
 			return nil, err
 		}

@@ -63,6 +63,9 @@ type Route = {
     Capabilities: string[];
 };
 type Usage = {
+    CacheReadCost: number;
+    CacheWriteCost: number;
+    CacheWriteTokens: number;
     Name: string;
     Calls: number;
     Failures: number;
@@ -409,6 +412,24 @@ function Analysis() {
                     [t('cached'), num(sum((r) => r.Cached))],
                 ]}
             />
+            {!!rows.length && (
+                <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm tabular-nums text-muted-foreground">
+                    <span>
+                        {t('readCost')} {money(sum((r) => r.CacheReadCost))}
+                    </span>
+                    <span>
+                        {t('writeCost')} {money(sum((r) => r.CacheWriteCost))}
+                    </span>
+                    <span>
+                        {t('writeTokens')} {num(sum((r) => r.CacheWriteTokens))}
+                    </span>
+                    {sum((r) => r.Unpriced) > 0 && (
+                        <span className="text-amber-600">
+                            {t('price_missing')} · {sum((r) => r.Unpriced)}
+                        </span>
+                    )}
+                </div>
+            )}
             <Section pending={q.isPending} error={q.isError} empty={!rows.length}>
                 <div className={panel + ' overflow-x-auto'}>
                     <table className="w-full whitespace-nowrap text-sm text-right tabular-nums">

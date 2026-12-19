@@ -766,7 +766,7 @@
         "reasoning": "推理",
         "unknown": "用量未知",
         "first": "平均首響",
-        "usageNote": "依所選時段內最近 10,000 筆日誌統計。快取和推理已包含在輸入、輸出中。P95 為首個有效輸出耗時的第 95 百分位。",
+        "usageNote": "依時段內最近 10,000 筆日誌統計。快取費用已計入總額，舊日誌缺少的費用明細顯示為 0。P95 為首個有效輸出耗時的第 95 百分位。",
         "unpriced": "未定價",
         "media": "媒體請求",
         "automation": "自動維護",
@@ -795,6 +795,9 @@
         "connections": "WebSocket 連線",
         "lastFailure": "上次失敗",
         "idle": "閒置連線",
-        "latency": "首響"
+        "latency": "首響",
+        "readCost": "快取讀取費用",
+        "writeCost": "快取寫入費用",
+        "writeTokens": "快取寫入 Token"
     }
 }

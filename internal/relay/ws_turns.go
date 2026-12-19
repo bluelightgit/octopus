@@ -183,6 +183,7 @@ func (t *wsTurns) settle(tr *wsTurn, outcome string) {
 		s.span.End(status, 101, message)
 		attempts = s.iter.Attempts()
 	}
+	m.reserveUsage()
 	key := s.usedKey
 	key.StatusCode = 101
 	key.LastUseTimeStamp = time.Now().Unix()

@@ -36,6 +36,8 @@ var (
 
 // RelayMetrics 负责最终的日志收集与持久化
 type RelayMetrics struct {
+	cacheReadCost, cacheWriteCost float64
+	bound, settled                bool
 	live                          *liveEntry
 	releaseGeneration             func()
 	Protocol, Outcome, ResponseID string
@@ -297,7 +299,9 @@ func (m *RelayMetrics) SetInternalResponse(resp *transformerModel.InternalLLMRes
 	if usage.PromptTokensDetails == nil {
 		usage.PromptTokensDetails = &transformerModel.PromptTokensDetails{CachedTokens: 0}
 	}
+	m.cacheReadCost = float64(usage.PromptTokensDetails.CachedTokens) * modelPrice.CacheRead * 1e-6
 	if usage.AnthropicUsage {
+		m.cacheWriteCost = float64(usage.CacheCreationInputTokens) * modelPrice.CacheWrite * 1e-6
 		m.Stats.InputCost = model.StatsCost((float64(usage.PromptTokensDetails.CachedTokens)*modelPrice.CacheRead +
 			float64(usage.PromptTokens)*modelPrice.Input +
 			float64(usage.CacheCreationInputTokens)*modelPrice.CacheWrite) * 1e-6)
@@ -308,9 +312,7 @@ func (m *RelayMetrics) SetInternalResponse(resp *transformerModel.InternalLLMRes
 }
 
 func (m *RelayMetrics) Save(ctx context.Context, success bool, err error, attempts []model.ChannelAttempt) {
-	if m.ResponseID != "" && m.InternalResponse != nil && m.InternalResponse.Usage != nil && m.Protocol != "http" {
-		claimUsage(m.APIKeyID, m.ResponseID)
-	}
+	m.reserveUsage()
 	duration := time.Since(m.StartTime)
 
 	globalStats := model.StatsMetrics{
@@ -401,7 +403,12 @@ func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, dur
 		ActualModelName:  actualModel,
 		UseTime:          int(duration.Milliseconds()),
 		Attempts:         attempts,
-		TotalAttempts:    len(attempts),
+		CacheReadCost:    m.cacheReadCost, CacheWriteCost: m.cacheWriteCost,
+	}
+	for _, a := range attempts {
+		if a.Status == model.AttemptSuccess || a.Status == model.AttemptFailed {
+			relayLog.TotalAttempts++
+		}
 	}
 	if address, parseErr := netip.ParseAddr(m.ClientIP); parseErr == nil {
 		relayLog.ClientIP = address.WithZone("").Unmap().String()
@@ -439,6 +446,7 @@ func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, dur
 	relayLog.ResponseID = m.ResponseID
 	if m.InternalResponse != nil && m.InternalResponse.Usage != nil {
 		u := m.InternalResponse.Usage
+		relayLog.CacheWriteTokens = u.CacheCreationInputTokens
 		relayLog.UsageKnown = true
 		if u.PromptTokensDetails != nil {
 			relayLog.CachedTokens = u.PromptTokensDetails.CachedTokens

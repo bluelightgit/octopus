@@ -41,6 +41,8 @@ func (m *RelayMetrics) bindResponse(groupID int, route affinityRoute, name, id s
 	binding := model.ResponseBinding{Owner: m.APIKeyID, Digest: hashAffinityString(id), GroupID: groupID, GroupName: m.RequestModel, ChannelID: route.ChannelID, ChannelKeyID: route.ChannelKeyID, GrantID: route.ChannelGrantID, UpstreamModel: name, EndpointDigest: hashAffinityString(normalizeAffinityBaseURL(route.BaseURL)), ExpiresAt: time.Now().Add(24 * time.Hour).Unix()}
 	if err := db.GetDB().Clauses(clause.OnConflict{DoNothing: true}).Create(&binding).Error; err != nil {
 		m.RecordExecutionTrace("response_binding_failed")
+	} else {
+		m.bound = true
 	}
 }
 func lookupResponse(keyID int, id string) (model.ResponseBinding, bool) {
@@ -209,9 +211,11 @@ func HandleResponseOperation(c *gin.Context) {
 		m.ResponseID = id
 		m.readResponsesUsage(event)
 		if m.InternalResponse != nil {
-			if id != "" && !claimUsage(owner, id) {
-
-				return
+			if id != "" {
+				m.bound = true
+				if !m.reserveUsage() {
+					return
+				}
 			}
 			m.RecordExecutionTrace(fmt.Sprintf("responses_operation: %s", c.FullPath()))
 			op.ChannelKeyUpdate(rt.key, m.Stats.TotalCost())
@@ -256,6 +260,29 @@ func HandleResponseOperation(c *gin.Context) {
 	}
 	c.Data(res.StatusCode, res.Header.Get("Content-Type"), data)
 }
-func claimUsage(owner int, id string) bool {
-	return db.GetDB().Model(&model.ResponseBinding{}).Where("owner=? AND digest=? AND billed=?", owner, hashAffinityString(id), false).Update("billed", true).RowsAffected == 1
+
+// A terminal event can race a background GET. Claim before either path
+// charges the channel, API key or aggregate counters.
+func (m *RelayMetrics) reserveUsage() bool {
+	if m.settled || !m.bound || m.InternalResponse == nil || m.InternalResponse.Usage == nil {
+		return true
+	}
+	m.settled = true
+	res := db.GetDB().Model(&model.ResponseBinding{}).Where("owner=? AND digest=? AND billed=?", m.APIKeyID, hashAffinityString(m.ResponseID), false).Update("billed", true)
+	if res.Error != nil {
+		m.RecordExecutionTrace("billing_claim_failed")
+		return true
+	}
+	if res.RowsAffected > 0 {
+		return true
+	}
+	if existing, ok := lookupResponse(m.APIKeyID, m.ResponseID); !ok || !existing.Billed {
+		return true
+	}
+	m.Stats = model.StatsMetrics{}
+	m.InternalResponse.Usage = nil
+	m.cacheReadCost = 0
+	m.cacheWriteCost = 0
+	m.RecordExecutionTrace("usage_already_settled")
+	return false
 }
