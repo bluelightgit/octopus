@@ -818,6 +818,7 @@
         "writeTokens": "Cache write tokens",
         "endpoint": "Endpoint",
         "delay": "Delay",
-        "autoRefresh": "Auto-refresh · 2s"
+        "autoRefresh": "Auto-refresh · 2s",
+        "more": "Show more ({count} remaining)"
     }
 }

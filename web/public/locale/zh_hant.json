@@ -818,6 +818,7 @@
         "writeTokens": "快取寫入 Token",
         "endpoint": "位址",
         "delay": "延遲",
-        "autoRefresh": "自動重新整理 · 2 秒"
+        "autoRefresh": "自動重新整理 · 2 秒",
+        "more": "顯示更多（還有 {count} 筆）"
     }
 }

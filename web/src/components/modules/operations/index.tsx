@@ -108,16 +108,34 @@ function Counters({ values }: { values: Metric[] }) {
     );
 }
 
-function Details({ values }: { values: Metric[] }) {
+function Details({ values }: { values: [string, string | number, 'mobile'?][] }) {
     return (
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs tabular-nums md:grid-cols-4">
-            {values.map(([name, value]) => (
-                <div key={name} className="min-w-0">
+            {values.map(([name, value, visibility]) => (
+                <div key={name} className={cn('min-w-0', visibility === 'mobile' && 'md:hidden')}>
                     <dt className="mb-1 text-muted-foreground">{name}</dt>
                     <dd className="break-all">{value || value === 0 ? value : '—'}</dd>
                 </div>
             ))}
         </dl>
+    );
+}
+
+function Rows<T>({ rows, children }: { rows: T[]; children: (row: T) => ReactNode }) {
+    const t = useTranslations('operations');
+    const [shown, setShown] = useState(10);
+    return (
+        <>
+            {rows.slice(0, shown).map(children)}
+            {shown < rows.length && (
+                <div className="py-2 text-center">
+                    <Button type="button" variant="ghost" size="sm" onClick={() => setShown(shown + 10)}>
+                        {t('more', { count: rows.length - shown })}
+                        <ChevronDown className="size-4" />
+                    </Button>
+                </div>
+            )}
+        </>
     );
 }
 
@@ -132,7 +150,7 @@ function Row({ summary, action, children }: { summary: ReactNode; action?: React
                     aria-expanded={expanded}
                     aria-controls={id}
                     onClick={() => setExpanded(!expanded)}
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg py-3 text-left text-sm hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
+                    className="group/row flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg py-3 text-left text-sm hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
                 >
                     {summary}
                     <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform', expanded && 'rotate-180')} />
@@ -149,8 +167,8 @@ function Row({ summary, action, children }: { summary: ReactNode; action?: React
 function RowLabel({ name, description }: { name: string; description: string }) {
     return (
         <span className="min-w-0 flex-1">
-            <span className="block truncate font-medium">{name}</span>
-            <span className="mt-1 block truncate text-xs text-muted-foreground">{description}</span>
+            <span className="block truncate font-medium group-aria-expanded/row:whitespace-normal group-aria-expanded/row:break-all">{name}</span>
+            <span className="mt-1 block truncate text-xs text-muted-foreground group-aria-expanded/row:whitespace-normal group-aria-expanded/row:break-all">{description}</span>
         </span>
     );
 }
@@ -274,9 +292,9 @@ function Live() {
                             }
                         >
                             <Details values={[
-                                [t('group'), r.Model], [t('model'), r.Actual], [t('channel'), r.Channel], ['IP', r.ClientIP],
-                                [t('last'), seconds(r.Last) + 's'], [t('events'), r.Events],
-                                [t('attempts'), r.Attempts], [t('latency'), r.FirstMS ? r.FirstMS + ' ms' : '—'],
+                                [t('model'), r.Actual], ['IP', r.ClientIP], [t('last'), seconds(r.Last) + 's'],
+                                [t('attempts'), r.Attempts], [t('events'), r.Events, 'mobile'],
+                                [t('latency'), r.FirstMS ? r.FirstMS + ' ms' : '—', 'mobile'],
                             ]} />
                             <div className="mt-3 grid gap-1 break-all text-xs text-muted-foreground">
                                 {r.Session && <p>{t('session')} · {r.Session}</p>}
@@ -379,38 +397,39 @@ function Health() {
             </div>
             <Section pending={q.isPending} error={q.isError} empty={!rows.length}>
                 <div className={panel + ' divide-y !py-1'}>
-                    {rows.map((r) => (
-                        <Row
-                            key={[r.Group, r.Member, r.KeyID, r.Endpoint].join('/')}
-                            summary={
-                                <>
-                                    <RowLabel
-                                        name={r.Group}
-                                        description={[r.Channel, r.KeyID > 0 && 'Key #' + r.KeyID, r.Host].filter(Boolean).join(' · ')}
-                                    />
-                                    <span className="hidden min-w-0 flex-1 truncate text-muted-foreground md:block">{r.Model}</span>
-                                    <span className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-4">
-                                        <span className="text-xs tabular-nums text-muted-foreground">
-                                            {r.Cooldown > 0 ? r.Cooldown + 's' : r.Delay > 0 ? r.Delay + ' ms' : ''}
+                    <Rows rows={rows} key={filter}>
+                        {r => (
+                            <Row
+                                key={[r.Group, r.Member, r.KeyID, r.Endpoint].join('/')}
+                                summary={
+                                    <>
+                                        <RowLabel
+                                            name={r.Group}
+                                            description={[r.Channel, r.KeyID > 0 && 'Key #' + r.KeyID].filter(Boolean).join(' · ')}
+                                        />
+                                        <span className="hidden min-w-0 flex-1 truncate text-muted-foreground md:block">{r.Host}</span>
+                                        <span className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-4">
+                                            <span className="text-xs tabular-nums text-muted-foreground">
+                                                {r.Cooldown > 0 ? r.Cooldown + 's' : r.Delay > 0 ? r.Delay + ' ms' : ''}
+                                            </span>
+                                            <State state={r.State} />
                                         </span>
-                                        <State state={r.State} />
-                                    </span>
-                                </>
-                            }
-                        >
-                            <Details values={[
-                                [t('group'), r.Group], [t('model'), r.Model], [t('channel'), r.Channel],
-                                [t('endpoint'), r.Host], [t('protocol'), r.Protocol],
-                                [t('delay'), r.Delay > 0 ? r.Delay + ' ms' : '—'],
-                            ]} />
-                            <div className="mt-3 flex flex-wrap items-center gap-3">
-                                <p className="min-w-0 flex-auto break-words text-xs text-muted-foreground">
-                                    {r.Capabilities.join(' · ')}
-                                </p>
-                                {r.KeyID > 0 && r.State !== 'disabled' && <Check row={r} />}
-                            </div>
-                        </Row>
-                    ))}
+                                    </>
+                                }
+                            >
+                                <Details values={[
+                                    [t('model'), r.Model], [t('endpoint'), r.Host], [t('protocol'), r.Protocol],
+                                    [t('delay'), r.Delay > 0 ? r.Delay + ' ms' : '—'],
+                                ]} />
+                                <div className="mt-3 flex flex-wrap items-center gap-3">
+                                    <p className="min-w-0 flex-auto break-words text-xs text-muted-foreground">
+                                        {r.Capabilities.join(' · ')}
+                                    </p>
+                                    {r.KeyID > 0 && r.State !== 'disabled' && <Check row={r} />}
+                                </div>
+                            </Row>
+                        )}
+                    </Rows>
                 </div>
             </Section>
         </div>
@@ -482,41 +501,41 @@ function Analysis() {
                             <span key={k} className={cn('first:text-left', i >= 3 && 'hidden md:block')}>{t(k)}</span>
                         ))}
                     </div>
-                    {rows.map((r) => (
-                        <Row
-                            key={r.Name}
-                            summary={
-                                <span className={usageColumns + ' min-w-0 flex-1 text-xs tabular-nums sm:text-sm'}>
-                                    <span className="truncate text-left font-medium">{r.Name || '—'}</span>
-                                    <span className="truncate">
-                                        {money(r.Cost)}
-                                        <span className="mt-1 block h-1 overflow-hidden rounded-full bg-secondary">
-                                            <span
-                                                style={{ width: (total ? (r.Cost / total) * 100 : 0) + '%' }}
-                                                className="block h-full rounded-full bg-primary"
-                                            />
+                    <Rows rows={rows} key={by + days}>
+                        {r => (
+                            <Row
+                                key={r.Name}
+                                summary={
+                                    <span className={usageColumns + ' min-w-0 flex-1 text-xs tabular-nums sm:text-sm group-aria-expanded/row:*:whitespace-normal group-aria-expanded/row:*:break-all'}>
+                                        <span className="truncate text-left font-medium">{r.Name || '—'}</span>
+                                        <span className="truncate">
+                                            {money(r.Cost)}
+                                            <span className="mt-1 block h-1 overflow-hidden rounded-full bg-secondary">
+                                                <span
+                                                    style={{ width: (total ? (r.Cost / total) * 100 : 0) + '%' }}
+                                                    className="block h-full rounded-full bg-primary"
+                                                />
+                                            </span>
                                         </span>
+                                        <span className="truncate">{num(r.Calls)}</span>
+                                        {[r.Failures, r.Input, r.Output].map((n, i) => (
+                                            <span className="hidden truncate md:block" key={i}>{num(n)}</span>
+                                        ))}
                                     </span>
-                                    <span className="truncate">{num(r.Calls)}</span>
-                                    {[r.Failures, r.Input, r.Output].map((n, i) => (
-                                        <span className="hidden truncate md:block" key={i}>{num(n)}</span>
-                                    ))}
-                                </span>
-                            }
-                        >
-                            <div className="mb-3 break-all text-sm font-medium">{r.Name}</div>
-                            <Details values={[
-                                [t('cost'), money(r.Cost)], [t('calls'), num(r.Calls)],
-                                [t('failures'), num(r.Failures)], [t('retries'), num(r.Retries)],
-                                [t('input'), num(r.Input)], [t('output'), num(r.Output)],
-                                [t('cached'), num(r.Cached)], [t('reasoning'), num(r.Reasoning)],
-                                [t('readCost'), money(r.CacheReadCost)], [t('writeCost'), money(r.CacheWriteCost)],
-                                [t('writeTokens'), num(r.CacheWriteTokens)], [t('unknown'), num(r.Unknown)],
-                                [t('media'), num(r.Media)], [t('unpriced'), num(r.Unpriced)],
-                                [t('first'), r.FirstMs ? r.FirstMs + ' ms' : '—'], ['P95', r.P95 ? r.P95 + ' ms' : '—'],
-                            ]} />
-                        </Row>
-                    ))}
+                                }
+                            >
+                                <Details values={[
+                                    [t('input'), num(r.Input), 'mobile'], [t('output'), num(r.Output), 'mobile'],
+                                    [t('failures'), num(r.Failures), 'mobile'], [t('retries'), num(r.Retries)],
+                                    [t('cached'), num(r.Cached)], [t('reasoning'), num(r.Reasoning)],
+                                    [t('readCost'), money(r.CacheReadCost)], [t('writeCost'), money(r.CacheWriteCost)],
+                                    [t('writeTokens'), num(r.CacheWriteTokens)], [t('unknown'), num(r.Unknown)],
+                                    [t('media'), num(r.Media)], [t('unpriced'), num(r.Unpriced)],
+                                    [t('first'), r.FirstMs ? r.FirstMs + ' ms' : '—'], ['P95', r.P95 ? r.P95 + ' ms' : '—'],
+                                ]} />
+                            </Row>
+                        )}
+                    </Rows>
                 </div>
             </Section>
         </div>
