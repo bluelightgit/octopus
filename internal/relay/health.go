@@ -42,14 +42,17 @@ func routeInfo(ctx context.Context, group model.Group, item model.GroupItem) []R
 	row.Capabilities = []string{"HEAD"}
 	switch ch.Type {
 	case outbound.OutboundTypeOpenAIResponse:
-		row.Capabilities = append(row.Capabilities, "HTTP", "SSE", "compact", "background", "tools")
+		row.Capabilities = append(row.Capabilities, "HTTP", "SSE", "compact", "background", "tools", "custom tools", "input_tokens", "previous_response_id")
 		if group.GetResponsesWebsocketEnabled() {
 			row.Capabilities = append(row.Capabilities, "WS")
 		}
 	case outbound.OutboundTypeOpenAIChat, outbound.OutboundTypeAnthropic:
 		row.Capabilities = append(row.Capabilities, "HTTP", "SSE", "tools")
+		if ch.Type == outbound.OutboundTypeAnthropic {
+			row.Capabilities = append(row.Capabilities, "count_tokens")
+		}
 	case outbound.OutboundTypeGemini:
-		row.Capabilities = append(row.Capabilities, "HTTP", "SSE")
+		row.Capabilities = append(row.Capabilities, "HTTP", "SSE", "generateContent", "countTokens")
 	case outbound.OutboundTypeOpenAIRealtime:
 		row.Capabilities = append(row.Capabilities, "Realtime")
 	}
@@ -207,7 +210,7 @@ func RunProbe(ctx context.Context, p Probe) (result ProbeResult, err error) {
 			base += "/messages"
 			msg["max_tokens"] = 128
 		case outbound.OutboundTypeGemini:
-			base += "/models/" + url.PathEscape(it.ModelName) + ":"
+			base += "/models/" + url.PathEscape(strings.TrimPrefix(it.ModelName, "models/")) + ":"
 			if p.Mode == "SSE" {
 				base += "streamGenerateContent?alt=sse"
 			} else {

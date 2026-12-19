@@ -33,7 +33,9 @@ func APIKeyAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var apiKey string
 
-		if key := c.Request.Header.Get("x-api-key"); key != "" {
+		if k := c.GetHeader("x-goog-api-key"); strings.HasPrefix(c.Request.URL.Path, "/v1beta/models/") && k != "" {
+			apiKey = k
+		} else if key := c.Request.Header.Get("x-api-key"); key != "" {
 			apiKey = key
 		} else if authorization := c.Request.Header.Get("Authorization"); authorization != "" {
 			apiKey = strings.TrimPrefix(authorization, "Bearer ")
@@ -69,7 +71,7 @@ func APIKeyAuth() gin.HandlerFunc {
 		statsAPIKey := op.StatsAPIKeyGet(apiKeyObj.ID)
 		path := c.Request.URL.Path
 		socket := path == "/v1/responses" && c.Request.Method == "GET" || path == "/v1/realtime"
-		generation := strings.HasPrefix(path, "/v1/") && c.Request.Method == "POST" && !strings.HasSuffix(path, "/cancel")
+		generation := (strings.HasPrefix(path, "/v1/") || strings.HasPrefix(path, "/v1beta/models/")) && c.Request.Method == "POST" && !strings.HasSuffix(path, "/cancel")
 		if (generation || socket) && apiKeyObj.MaxCost > 0 && apiKeyObj.MaxCost <= statsAPIKey.TotalCost() {
 			resp.Error(c, http.StatusUnauthorized, "API key has reached the max cost")
 			c.Abort()
