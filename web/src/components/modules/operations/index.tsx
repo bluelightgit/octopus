@@ -1,5 +1,5 @@
 'use client';
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import {
     Activity,
     Gauge,
@@ -12,14 +12,19 @@ import {
     Clock,
     CircleAlert,
     Settings2,
+    ChevronDown,
 } from 'lucide-react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { apiClient } from '@/api/client';
+import { cn } from '@/lib/utils';
+import { HelpTip } from '@/components/common/HelpTip';
+import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { PageWrapper } from '@/components/common/PageWrapper';
 
 const base = '/api/v1/operations';
-const panel = 'bg-card rounded-3xl border border-border p-5 custom-shadow min-w-0';
+const panel = 'bg-card rounded-3xl border border-border p-4 md:p-5 custom-shadow min-w-0';
 const control = 'bg-background rounded-xl text-sm border px-3 h-9 min-w-0';
 const action =
     'inline-flex items-center gap-2 rounded-xl bg-secondary text-secondary-foreground text-sm px-3 h-9 hover:opacity-80 disabled:opacity-50 cursor-pointer';
@@ -84,18 +89,71 @@ type Usage = {
 type Result = { Status: number; FirstMS: number; TotalMS: number; OK: boolean };
 const num = (n: number) => n.toLocaleString();
 const money = (n: number) => '$' + n.toFixed(5);
-function Counters({ values }: { values: [string, string | number][] }) {
+type Metric = [string, string | number, string?];
+
+function Counters({ values }: { values: Metric[] }) {
     return (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {values.map(([name, value]) => (
-                <div className={panel} key={name}>
-                    <div className="text-sm text-muted-foreground">{name}</div>
-                    <div className="mt-2 font-medium text-lg md:text-2xl tabular-nums break-all">{value}</div>
+        <div className={panel + ' grid grid-cols-2 gap-4 md:grid-cols-4'}>
+            {values.map(([name, value, hint]) => (
+                <div key={name} className="min-w-0 md:not-first:border-l md:not-first:pl-5">
+                    <div className="flex items-center gap-1 text-xs text-muted-foreground sm:text-sm">
+                        {name}
+                        {hint && <HelpTip label={name}>{hint}</HelpTip>}
+                    </div>
+                    <div className="mt-1 text-lg font-medium tabular-nums break-all md:text-2xl">{value}</div>
                 </div>
             ))}
         </div>
     );
 }
+
+function Details({ values }: { values: Metric[] }) {
+    return (
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs tabular-nums md:grid-cols-4">
+            {values.map(([name, value]) => (
+                <div key={name} className="min-w-0">
+                    <dt className="mb-1 text-muted-foreground">{name}</dt>
+                    <dd className="break-all">{value || value === 0 ? value : '—'}</dd>
+                </div>
+            ))}
+        </dl>
+    );
+}
+
+function Row({ summary, action, children }: { summary: ReactNode; action?: ReactNode; children: ReactNode }) {
+    const [expanded, setExpanded] = useState(false);
+    const id = useId();
+    return (
+        <article>
+            <div className="flex items-center gap-3">
+                <button
+                    type="button"
+                    aria-expanded={expanded}
+                    aria-controls={id}
+                    onClick={() => setExpanded(!expanded)}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg py-3 text-left text-sm hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                    {summary}
+                    <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform', expanded && 'rotate-180')} />
+                </button>
+                {action}
+            </div>
+            <div id={id} hidden={!expanded} className="pb-4">
+                {children}
+            </div>
+        </article>
+    );
+}
+
+function RowLabel({ name, description }: { name: string; description: string }) {
+    return (
+        <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium">{name}</span>
+            <span className="mt-1 block truncate text-xs text-muted-foreground">{description}</span>
+        </span>
+    );
+}
+
 function Section({
     children,
     pending,
@@ -120,7 +178,7 @@ function Section({
 function Reload({ onClick, busy }: { onClick: () => void; busy: boolean }) {
     const t = useTranslations('operations');
     return (
-        <button className={action} title={t('refresh')} onClick={onClick}>
+        <button type="button" className={action} aria-label={t('refresh')} title={t('refresh')} onClick={onClick}>
             <RefreshCw size={15} className={busy ? 'animate-spin' : ''} />
         </button>
     );
@@ -170,74 +228,61 @@ function Live() {
                 ]}
             />
             <div className="flex items-center justify-between text-sm text-muted-foreground">
-                <span className="flex gap-2 items-center">
+                <span className="flex items-center gap-1.5">
                     <Clock size={15} />
-                    {t('poll')}
+                    {t('autoRefresh')}
+                    <HelpTip label={t('live')}>{t('poll')}</HelpTip>
                 </span>
                 <Reload busy={q.isFetching} onClick={() => q.refetch()} />
             </div>
             {stop.isError && <p className="text-sm text-destructive">{t('stopFailed')}</p>}
             <Section pending={q.isPending} error={q.isError} empty={!rows.length}>
-                <div className="grid xl:grid-cols-2 gap-4">
+                <div className={panel + ' divide-y !py-1'}>
                     {rows.map((r) => (
-                        <article key={r.ID} className={panel + ' space-y-4'}>
-                            <div className="flex items-center justify-between gap-3">
-                                <div className="min-w-0">
-                                    <h3 className="font-medium truncate" title={r.Model}>
-                                        {r.Model}
-                                    </h3>
-                                    <div className="text-sm text-muted-foreground break-all">
-                                        {r.Channel || '—'} · {r.Actual || '—'}
-                                    </div>
-                                </div>
-                                <State state={r.State} />
-                            </div>
-                            <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm tabular-nums">
-                                {[
-                                    [t('duration'), seconds(r.Started) + 's'],
-                                    [t('last'), seconds(r.Last) + 's'],
-                                    [t('events'), r.Events],
-                                    [t('attempts'), r.Attempts],
-                                    ...(r.FirstMS ? [[t('latency'), r.FirstMS + ' ms']] : []),
-                                ].map(([k, v]) => (
-                                    <span key={k}>
-                                        <span className="text-muted-foreground">{k} </span>
-                                        {v}
+                        <Row
+                            key={r.ID}
+                            summary={
+                                <>
+                                    <RowLabel
+                                        name={r.Model || r.Channel || r.Protocol.toUpperCase()}
+                                        description={[r.Channel, r.Protocol.toUpperCase(), 'Key #' + r.KeyID].filter(Boolean).join(' · ')}
+                                    />
+                                    <span className="hidden text-xs tabular-nums text-muted-foreground md:inline">
+                                        {r.FirstMS > 0 && t('latency') + ' ' + r.FirstMS + ' ms · '}
+                                        {t('events')} {r.Events}
                                     </span>
-                                ))}
-                            </div>
-                            <div className="pt-3 border-t flex gap-3 justify-between items-center">
-                                <div className="min-w-0 text-xs text-muted-foreground">
-                                    <div>
-                                        {r.Protocol.toUpperCase()} · Key #{r.KeyID} · {r.ClientIP}
-                                    </div>
-                                    <p className="truncate mt-1" title={r.Session}>
-                                        {r.Session || '—'}
-                                    </p>
-                                    {r.Response && (
-                                        <p className="truncate mt-1" title={r.Response}>
-                                            {r.Response}
-                                        </p>
-                                    )}
-                                    {r.LastFailure && (
-                                        <p className="truncate mt-1 text-amber-600">
-                                            {t('lastFailure')} {r.LastFailure}
-                                        </p>
-                                    )}
-                                </div>
+                                    <span className="flex shrink-0 flex-col items-end gap-1 tabular-nums sm:flex-row sm:items-center sm:gap-4">
+                                        <span className="text-xs text-muted-foreground">{seconds(r.Started)}s</span>
+                                        <State state={r.State} />
+                                    </span>
+                                </>
+                            }
+                            action={
                                 <button
                                     disabled={stop.isPending}
                                     className={action + ' text-destructive shrink-0'}
+                                    aria-label={t('stop') + ' ' + (r.Model || r.ID)}
                                     onClick={() => {
                                         if (window.confirm(t(r.Protocol === 'websocket' ? 'confirmWS' : 'confirm')))
                                             stop.mutate(r.ID);
                                     }}
                                 >
                                     <Square size={13} />
-                                    {t('stop')}
+                                    <span className="hidden sm:inline">{t('stop')}</span>
                                 </button>
+                            }
+                        >
+                            <Details values={[
+                                [t('group'), r.Model], [t('model'), r.Actual], [t('channel'), r.Channel], ['IP', r.ClientIP],
+                                [t('last'), seconds(r.Last) + 's'], [t('events'), r.Events],
+                                [t('attempts'), r.Attempts], [t('latency'), r.FirstMS ? r.FirstMS + ' ms' : '—'],
+                            ]} />
+                            <div className="mt-3 grid gap-1 break-all text-xs text-muted-foreground">
+                                {r.Session && <p>{t('session')} · {r.Session}</p>}
+                                {r.Response && <p>Response ID · {r.Response}</p>}
+                                {r.LastFailure && <p className="text-amber-600">{t('lastFailure')} · {r.LastFailure}</p>}
                             </div>
-                        </article>
+                        </Row>
                     ))}
                 </div>
             </Section>
@@ -260,21 +305,24 @@ function Check({ row }: { row: Route }) {
     const result = test.data;
     return (
         <div>
-            <div className="flex gap-2">
-                <select
-                    aria-label={t('protocol')}
-                    className={control}
-                    disabled={test.isPending}
+            <div className="flex items-center gap-2">
+                <Select
                     value={mode}
-                    onChange={(e) => {
+                    disabled={test.isPending}
+                    onValueChange={v => {
                         test.reset();
-                        setMode(e.target.value);
+                        setMode(v);
                     }}
                 >
-                    {row.Capabilities.filter((m) => ['HEAD', 'HTTP', 'SSE', 'WS'].includes(m)).map((m) => (
-                        <option key={m}>{m}</option>
-                    ))}
-                </select>
+                    <SelectTrigger aria-label={t('protocol')} className="rounded-xl bg-background">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="rounded-xl">
+                        {row.Capabilities.filter(m => ['HEAD', 'HTTP', 'SSE', 'WS'].includes(m)).map(m => (
+                            <SelectItem key={m} value={m}>{m}</SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
                 <button
                     className={action}
                     disabled={test.isPending}
@@ -313,55 +361,62 @@ function Health() {
     );
     return (
         <div className="space-y-4">
-            <div className="flex justify-between items-center gap-2">
-                <label className="flex items-center gap-2 min-w-0">
-                    <Search size={16} />
-                    <input
+            <div className="flex items-center gap-3">
+                <label className="relative min-w-0 flex-1">
+                    <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                    <Input
                         type="search"
                         value={filter}
                         onChange={(e) => set(e.target.value)}
                         placeholder={t('search')}
-                        className={control + ' w-72 max-w-full'}
+                        aria-label={t('search')}
+                        className="w-full max-w-80 rounded-xl bg-card pl-9"
                     />
                 </label>
+                <HelpTip label={t('health')}>{t('healthNote')}</HelpTip>
                 <Reload onClick={() => q.refetch()} busy={q.isFetching} />
             </div>
-            <p className="text-sm text-muted-foreground">{t('healthNote')}</p>
             <Section pending={q.isPending} error={q.isError} empty={!rows.length}>
                 <div className={panel + ' divide-y !py-1'}>
                     {rows.map((r) => (
-                        <article
-                            className="grid lg:grid-cols-[1fr_1fr_1fr_auto] gap-4 py-5 items-center text-sm"
+                        <Row
                             key={[r.Group, r.Member, r.KeyID, r.Endpoint].join('/')}
+                            summary={
+                                <>
+                                    <RowLabel
+                                        name={r.Group}
+                                        description={[r.Channel, r.KeyID > 0 && 'Key #' + r.KeyID, r.Host].filter(Boolean).join(' · ')}
+                                    />
+                                    <span className="hidden min-w-0 flex-1 truncate text-muted-foreground md:block">{r.Model}</span>
+                                    <span className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-4">
+                                        <span className="text-xs tabular-nums text-muted-foreground">
+                                            {r.Cooldown > 0 ? r.Cooldown + 's' : r.Delay > 0 ? r.Delay + ' ms' : ''}
+                                        </span>
+                                        <State state={r.State} />
+                                    </span>
+                                </>
+                            }
                         >
-                            <div className="min-w-0">
-                                <p className="font-medium text-base break-all">{r.Group}</p>
-                                <p className="text-muted-foreground mt-1 break-all">{r.Model || '—'}</p>
+                            <Details values={[
+                                [t('group'), r.Group], [t('model'), r.Model], [t('channel'), r.Channel],
+                                [t('endpoint'), r.Host], [t('protocol'), r.Protocol],
+                                [t('delay'), r.Delay > 0 ? r.Delay + ' ms' : '—'],
+                            ]} />
+                            <div className="mt-3 flex flex-wrap items-center gap-3">
+                                <p className="min-w-0 flex-auto break-words text-xs text-muted-foreground">
+                                    {r.Capabilities.join(' · ')}
+                                </p>
+                                {r.KeyID > 0 && r.State !== 'disabled' && <Check row={r} />}
                             </div>
-                            <div className="min-w-0">
-                                <div className="break-all">
-                                    {r.Channel || '—'} {r.KeyID > 0 && ' · Key #' + r.KeyID}
-                                </div>
-                                <div className="text-muted-foreground mt-1 break-all">
-                                    {r.Host} {r.Delay > 0 && ' · ' + r.Delay + ' ms'}
-                                </div>
-                            </div>
-                            <div>
-                                <State state={r.State} /> {r.Cooldown > 0 && r.Cooldown + 's'}
-                                <div className="text-xs mt-2 text-muted-foreground">
-                                    {[r.Protocol, ...r.Capabilities.filter((m) => m !== 'HEAD')]
-                                        .filter(Boolean)
-                                        .join(' · ')}
-                                </div>
-                            </div>
-                            {r.KeyID > 0 && r.State !== 'disabled' ? <Check row={r} /> : <div />}
-                        </article>
+                        </Row>
                     ))}
                 </div>
             </Section>
         </div>
     );
 }
+const usageColumns = 'grid grid-cols-[minmax(0,1fr)_28%_17%] md:grid-cols-[minmax(0,1fr)_18%_12%_12%_14%_14%] items-center gap-2 text-right';
+
 function Analysis() {
     const t = useTranslations('operations');
     const [by, setBy] = useState('model'),
@@ -373,34 +428,32 @@ function Analysis() {
     const rows = q.data ?? [];
     const sum = (fn: (r: Usage) => number) => rows.reduce((s, r) => s + fn(r), 0);
     const total = sum((r) => r.Cost);
+    const unpriced = sum(r => r.Unpriced);
     return (
         <div className="space-y-4">
-            <div className="flex items-center gap-2 flex-wrap">
-                <select
-                    aria-label={t('dimension')}
-                    className={control}
-                    value={by}
-                    onChange={(e) => setBy(e.target.value)}
-                >
-                    {['model', 'group', 'channel', 'key', 'protocol', 'session'].map((k) => (
-                        <option key={k} value={k}>
-                            {t(k)}
-                        </option>
-                    ))}
-                </select>
-                <select
-                    aria-label={t('period')}
-                    className={control}
-                    value={days}
-                    onChange={(e) => setDays(e.target.value)}
-                >
-                    {[1, 7, 30].map((d) => (
-                        <option key={d} value={d}>
-                            {t('days', { d })}
-                        </option>
-                    ))}
-                </select>
-                <div className="ml-auto">
+            <div className="flex items-center gap-2">
+                <Select value={by} onValueChange={setBy}>
+                    <SelectTrigger aria-label={t('dimension')} className="min-w-0 rounded-xl bg-card">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="rounded-xl">
+                        {['model', 'group', 'channel', 'key', 'protocol', 'session'].map(k => (
+                            <SelectItem key={k} value={k}>{t(k)}</SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+                <Select value={days} onValueChange={setDays}>
+                    <SelectTrigger aria-label={t('period')} className="min-w-0 rounded-xl bg-card">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="rounded-xl">
+                        {[1, 7, 30].map(d => (
+                            <SelectItem key={d} value={String(d)}>{t('days', { d })}</SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+                <div className="ml-auto flex items-center gap-3">
+                    <HelpTip label={t('usage')}>{t('usageNote')}</HelpTip>
                     <Reload busy={q.isFetching} onClick={() => q.refetch()} />
                 </div>
             </div>
@@ -409,94 +462,62 @@ function Analysis() {
                     [t('cost'), money(total)],
                     [t('calls'), num(sum((r) => r.Calls))],
                     [t('tokens'), num(sum((r) => r.Input + r.Output))],
-                    [t('cached'), num(sum((r) => r.Cached))],
+                    [t('cached'), num(sum((r) => r.Cached)), [
+                        t('readCost') + ' ' + money(sum(r => r.CacheReadCost)),
+                        t('writeCost') + ' ' + money(sum(r => r.CacheWriteCost)),
+                        t('writeTokens') + ' ' + num(sum(r => r.CacheWriteTokens)),
+                    ].join('\n')],
                 ]}
             />
-            {!!rows.length && (
-                <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm tabular-nums text-muted-foreground">
-                    <span>
-                        {t('readCost')} {money(sum((r) => r.CacheReadCost))}
-                    </span>
-                    <span>
-                        {t('writeCost')} {money(sum((r) => r.CacheWriteCost))}
-                    </span>
-                    <span>
-                        {t('writeTokens')} {num(sum((r) => r.CacheWriteTokens))}
-                    </span>
-                    {sum((r) => r.Unpriced) > 0 && (
-                        <span className="text-amber-600">
-                            {t('price_missing')} · {sum((r) => r.Unpriced)}
-                        </span>
-                    )}
-                </div>
+            {unpriced > 0 && (
+                <p className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-400">
+                    <CircleAlert size={14} />{t('price_missing')} · {num(unpriced)}
+                </p>
             )}
             <Section pending={q.isPending} error={q.isError} empty={!rows.length}>
-                <div className={panel + ' overflow-x-auto'}>
-                    <table className="w-full whitespace-nowrap text-sm text-right tabular-nums">
-                        <thead className="text-muted-foreground">
-                            <tr>
-                                {[
-                                    by,
-                                    'cost',
-                                    'calls',
-                                    'failures',
-                                    'retries',
-                                    'input',
-                                    'output',
-                                    'cached',
-                                    'reasoning',
-                                    'unknown',
-                                    'media',
-                                    'unpriced',
-                                    'first',
-                                    'P95',
-                                ].map((k) => (
-                                    <th key={k} className="pb-4 px-2 first:text-left font-normal">
-                                        {k === 'P95' ? 'P95' : t(k)}
-                                    </th>
-                                ))}
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {rows.map((r) => (
-                                <tr key={r.Name} className="border-t">
-                                    <td title={r.Name} className="text-left px-2 max-w-52 truncate font-medium">
-                                        {r.Name}
-                                    </td>
-                                    <td className="p-3">
+                <div className={panel + ' divide-y !py-1'}>
+                    <div className={usageColumns + ' py-3 pr-6 text-xs text-muted-foreground'}>
+                        {[by, 'cost', 'calls', 'failures', 'input', 'output'].map((k, i) => (
+                            <span key={k} className={cn('first:text-left', i >= 3 && 'hidden md:block')}>{t(k)}</span>
+                        ))}
+                    </div>
+                    {rows.map((r) => (
+                        <Row
+                            key={r.Name}
+                            summary={
+                                <span className={usageColumns + ' min-w-0 flex-1 text-xs tabular-nums sm:text-sm'}>
+                                    <span className="truncate text-left font-medium">{r.Name || '—'}</span>
+                                    <span className="truncate">
                                         {money(r.Cost)}
-                                        <div className="mt-1 h-1 bg-secondary rounded-full">
-                                            <div
+                                        <span className="mt-1 block h-1 overflow-hidden rounded-full bg-secondary">
+                                            <span
                                                 style={{ width: (total ? (r.Cost / total) * 100 : 0) + '%' }}
-                                                className="bg-primary h-full rounded-full"
+                                                className="block h-full rounded-full bg-primary"
                                             />
-                                        </div>
-                                    </td>
-                                    {[
-                                        r.Calls,
-                                        r.Failures,
-                                        r.Retries,
-                                        r.Input,
-                                        r.Output,
-                                        r.Cached,
-                                        r.Reasoning,
-                                        r.Unknown,
-                                        r.Media,
-                                        r.Unpriced,
-                                    ].map((n, i) => (
-                                        <td key={i} className="px-2">
-                                            {num(n)}
-                                        </td>
+                                        </span>
+                                    </span>
+                                    <span className="truncate">{num(r.Calls)}</span>
+                                    {[r.Failures, r.Input, r.Output].map((n, i) => (
+                                        <span className="hidden truncate md:block" key={i}>{num(n)}</span>
                                     ))}
-                                    <td>{r.FirstMs ? r.FirstMs + ' ms' : '—'}</td>
-                                    <td className="pl-3">{r.P95 ? r.P95 + ' ms' : '—'}</td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
+                                </span>
+                            }
+                        >
+                            <div className="mb-3 break-all text-sm font-medium">{r.Name}</div>
+                            <Details values={[
+                                [t('cost'), money(r.Cost)], [t('calls'), num(r.Calls)],
+                                [t('failures'), num(r.Failures)], [t('retries'), num(r.Retries)],
+                                [t('input'), num(r.Input)], [t('output'), num(r.Output)],
+                                [t('cached'), num(r.Cached)], [t('reasoning'), num(r.Reasoning)],
+                                [t('readCost'), money(r.CacheReadCost)], [t('writeCost'), money(r.CacheWriteCost)],
+                                [t('writeTokens'), num(r.CacheWriteTokens)], [t('unknown'), num(r.Unknown)],
+                                [t('media'), num(r.Media)], [t('unpriced'), num(r.Unpriced)],
+                                [t('first'), r.FirstMs ? r.FirstMs + ' ms' : '—'], ['P95', r.P95 ? r.P95 + ' ms' : '—'],
+                            ]} />
+                        </Row>
+                    ))}
                 </div>
             </Section>
-            <p className="text-sm text-muted-foreground">{t('usageNote')}</p>
         </div>
     );
 }
@@ -614,14 +635,14 @@ export function Operations() {
     const [tab, set] = useState<string>('live');
     return (
         <PageWrapper className="h-full min-h-0 overflow-y-auto overscroll-contain space-y-5 pb-24 md:pb-4 rounded-t-3xl">
-            <div className="flex gap-1 rounded-2xl p-1 bg-muted w-fit max-w-full overflow-x-auto">
+            <div className="grid grid-cols-4 gap-1 rounded-2xl p-1 bg-muted sm:flex sm:w-fit">
                 {tabs.map(([id, Icon]) => (
                     <button
                         key={id}
                         aria-pressed={id === tab}
                         onClick={() => set(id)}
                         className={
-                            'inline-flex items-center justify-center cursor-pointer gap-2 shrink-0 text-sm py-2 px-3 md:px-4 rounded-xl transition-colors ' +
+                            'inline-flex min-w-0 items-center justify-center cursor-pointer gap-2 text-xs sm:text-sm py-2 px-0.5 sm:px-3 md:px-4 rounded-xl transition-colors ' +
                             (tab === id ? 'bg-card shadow-sm' : 'text-muted-foreground hover:text-foreground')
                         }
                     >

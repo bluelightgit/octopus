@@ -815,6 +815,9 @@
         "latency": "首響",
         "readCost": "快取讀取費用",
         "writeCost": "快取寫入費用",
-        "writeTokens": "快取寫入 Token"
+        "writeTokens": "快取寫入 Token",
+        "endpoint": "位址",
+        "delay": "延遲",
+        "autoRefresh": "自動重新整理 · 2 秒"
     }
 }

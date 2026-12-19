@@ -815,6 +815,9 @@
         "latency": "首响",
         "readCost": "缓存读取费用",
         "writeCost": "缓存写入费用",
-        "writeTokens": "缓存写入 Token"
+        "writeTokens": "缓存写入 Token",
+        "endpoint": "地址",
+        "delay": "延迟",
+        "autoRefresh": "自动刷新 · 2 秒"
     }
 }

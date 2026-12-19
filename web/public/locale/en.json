@@ -815,6 +815,9 @@
         "latency": "First output",
         "readCost": "Cache read cost",
         "writeCost": "Cache write cost",
-        "writeTokens": "Cache write tokens"
+        "writeTokens": "Cache write tokens",
+        "endpoint": "Endpoint",
+        "delay": "Delay",
+        "autoRefresh": "Auto-refresh · 2s"
     }
 }
