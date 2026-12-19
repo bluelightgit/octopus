@@ -11,6 +11,7 @@ import {
     Radio,
     Clock,
     CircleAlert,
+    Settings2,
 } from 'lucide-react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
@@ -26,6 +27,7 @@ const tabs = [
     ['live', Activity],
     ['health', Gauge],
     ['usage', ChartNoAxesCombined],
+    ['automation', Settings2],
 ] as const;
 type Active = {
     ID: string;
@@ -459,6 +461,115 @@ function Analysis() {
         </div>
     );
 }
+type Policy = { Keep: number; Alerts: boolean; FailurePercent: number; Webhook: boolean };
+type Status = { Policy: Policy; Checked: number; Alerts: string[]; Backup: string; HasWebhook: boolean };
+function Automation() {
+    const t = useTranslations('operations');
+    const q = useQuery({
+        queryKey: ['operations', 'policy'],
+        queryFn: () => apiClient.get<Status>(base + '/policy'),
+        refetchInterval: 60000,
+    });
+    const [draft, set] = useState<Policy>();
+    const save = useMutation({
+        mutationFn: (p: Policy) => apiClient.post<Status>(base + '/policy', p),
+        onSuccess: async () => {
+            await q.refetch();
+            set(undefined);
+        },
+    });
+    const p = draft ?? q.data?.Policy;
+    const apply = (patch: Partial<Policy>) => {
+        if (p) set({ ...p, ...patch });
+        save.reset();
+    };
+    return (
+        <Section pending={q.isPending} error={q.isError}>
+            {p && (
+                <form
+                    className="grid lg:grid-cols-2 gap-4 text-sm"
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        save.mutate(p);
+                    }}
+                >
+                    <section className={panel + ' space-y-4'}>
+                        <h3 className="font-medium text-base">{t('alerts')}</h3>
+                        <label className="flex gap-2">
+                            <input
+                                type="checkbox"
+                                checked={p.Alerts}
+                                onChange={(e) => apply({ Alerts: e.target.checked })}
+                            />
+                            {t('monitor')}
+                        </label>
+                        <p className="text-muted-foreground leading-6">{t('alertNote')}</p>
+                        <label className="flex justify-between gap-2 items-center">
+                            {t('threshold')}
+                            <input
+                                className={control + ' w-24'}
+                                type="number"
+                                required
+                                min={1}
+                                max={100}
+                                value={p.FailurePercent || ''}
+                                onChange={(e) => apply({ FailurePercent: Number(e.target.value) })}
+                            />
+                        </label>
+                        <label className="flex gap-2">
+                            <input
+                                type="checkbox"
+                                checked={p.Webhook}
+                                disabled={!q.data?.HasWebhook && !p.Webhook}
+                                onChange={(e) => apply({ Webhook: e.target.checked })}
+                            />
+                            {t('hook')}
+                        </label>
+                        {!q.data?.HasWebhook && <p className="text-muted-foreground text-xs">{t('hookNote')}</p>}
+                    </section>
+                    <section className={panel + ' space-y-4'}>
+                        <h3 className="font-medium text-base">{t('backup')}</h3>
+                        <p className="text-muted-foreground leading-6">{t('backupNote')}</p>
+                        <label className="flex justify-between gap-2 items-center">
+                            {t('keep')}
+                            <input
+                                className={control + ' w-24'}
+                                type="number"
+                                placeholder="0"
+                                min={0}
+                                max={90}
+                                value={p.Keep || ''}
+                                onChange={(e) => apply({ Keep: Number(e.target.value) })}
+                            />
+                        </label>
+                        <p className="text-xs text-muted-foreground">{q.data?.Backup || t('noBackup')}</p>
+                    </section>
+                    <section className={panel + ' lg:col-span-2 flex flex-wrap gap-3 items-center justify-between'}>
+                        <div>
+                            <p className="text-muted-foreground">
+                                {t('lastCheck')}{' '}
+                                {q.data?.Checked ? new Date(q.data.Checked * 1000).toLocaleString() : '—'}
+                            </p>
+                            {q.data?.Alerts.map((code) => (
+                                <p className="text-amber-600 mt-2" key={code}>
+                                    {t(code)}
+                                </p>
+                            ))}
+                            {save.isError && <p className="text-destructive">{t('failed')}</p>}
+                            {save.isSuccess && <p className="text-emerald-600">{t('saved')}</p>}
+                        </div>
+                        <button
+                            className="rounded-xl py-2.5 px-4 cursor-pointer bg-primary text-primary-foreground disabled:opacity-50"
+                            disabled={save.isPending}
+                        >
+                            {save.isPending ? t('testing') : t('savePolicy')}
+                        </button>
+                    </section>
+                </form>
+            )}
+        </Section>
+    );
+}
 export function Operations() {
     const t = useTranslations('operations');
     const [tab, set] = useState<string>('live');
@@ -480,7 +591,17 @@ export function Operations() {
                     </button>
                 ))}
             </div>
-            <div>{tab === 'live' ? <Live /> : tab === 'health' ? <Health /> : <Analysis />}</div>
+            <div>
+                {tab === 'live' ? (
+                    <Live />
+                ) : tab === 'health' ? (
+                    <Health />
+                ) : tab === 'usage' ? (
+                    <Analysis />
+                ) : (
+                    <Automation />
+                )}
+            </div>
         </PageWrapper>
     );
 }
