@@ -99,3 +99,12 @@ func TestRelayHandlerResponsesStreamFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestResponsesToolEventsDoNotDisappear(t *testing.T) {
+	for _, kind := range []string{"response.web_search_call.searching", "response.custom_tool_call_input.delta", "response.custom_tool_call_input.done", "response.future.event"} {
+		p := inspectResponsesEvent(`{"type":"` + kind + `","delta":"abc"}`)
+		if !p.Forward && !p.Meaningful && !p.KeepAlive {
+			t.Fatalf("lost %s", kind)
+		}
+	}
+}

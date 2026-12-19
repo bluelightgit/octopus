@@ -774,6 +774,7 @@ func resetTimer(timer *time.Timer, d time.Duration) {
 }
 
 type responsesEventProgress struct {
+	Forward    bool
 	EventType  string
 	Meaningful bool
 	Terminal   bool
@@ -819,10 +820,10 @@ func inspectResponsesEvent(data string) responsesEventProgress {
 		return responsesEventProgress{EventType: eventType, KeepAlive: true}
 	case "response.image_generation_call.partial_image":
 		return responsesEventProgress{EventType: eventType, Meaningful: true, KeepAlive: true}
-	case "response.output_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.function_call_arguments.delta", "response.refusal.delta":
+	case "response.output_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.function_call_arguments.delta", "response.custom_tool_call_input.delta", "response.mcp_call_arguments.delta", "response.code_interpreter_call_code.delta", "response.refusal.delta":
 		meaningful := len(meta.Delta) > 0 && !bytes.Equal(meta.Delta, []byte(`""`)) && !bytes.Equal(meta.Delta, []byte("null"))
 		return responsesEventProgress{EventType: eventType, Meaningful: meaningful, KeepAlive: true}
-	case "response.output_text.done", "response.reasoning_summary_text.done", "response.reasoning_text.done", "response.function_call_arguments.done", "response.refusal.done":
+	case "response.output_text.done", "response.reasoning_summary_text.done", "response.reasoning_text.done", "response.function_call_arguments.done", "response.custom_tool_call_input.done", "response.mcp_call_arguments.done", "response.code_interpreter_call_code.done", "response.refusal.done":
 		return responsesEventProgress{EventType: eventType, Meaningful: true, KeepAlive: true}
 	case "response.completed", "response.incomplete", "response.failed", "response.cancelled", "error":
 		progress := responsesEventProgress{EventType: eventType, Terminal: true, KeepAlive: true}
@@ -850,6 +851,10 @@ func inspectResponsesEvent(data string) responsesEventProgress {
 		progress.Failure = &model.ResponseError{Detail: detail}
 		return progress
 	default:
+		if strings.HasPrefix(eventType, "response.") && eventType != "response.heartbeat" {
+			// New provider events can be forwarded without extending idle deadlines.
+			return responsesEventProgress{EventType: eventType, Forward: true}
+		}
 		// Treat unknown Responses events conservatively so a new prelude-only event family
 		// does not leak to the client and permanently disable retry.
 		return responsesEventProgress{EventType: eventType}
@@ -1009,6 +1014,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 		data    string
 		encoded []byte
 	}
+	preludeBytes := 0
 	pendingPrelude := make([]pendingSSEChunk, 0, 4)
 
 	type sseReadResult struct {
@@ -1113,6 +1119,10 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 			_ = response.Body.Close()
 			return ctx.Err()
 		case <-idleC:
+			if sawTerminalEvent {
+				ra.tracef("stream_tail_timeout")
+				return nil
+			}
 			ra.tracef("stream_timeout: idle after_write=%t saw_any_event=%t buffered_prelude=%d", ra.metrics.ClientChunkCount > 0, sawAnyEvent, len(pendingPrelude))
 			log.Warnf("upstream stream idle timeout after %s", formatRelayTimeout(relayStreamIdleTimeout))
 			_ = response.Body.Close()
@@ -1194,7 +1204,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 							return responsesProgress.Failure
 						}
 					}
-					if !responsesProgress.KeepAlive && !responsesProgress.Meaningful && !responsesProgress.Terminal {
+					if !responsesProgress.Forward && !responsesProgress.KeepAlive && !responsesProgress.Meaningful && !responsesProgress.Terminal {
 						ra.tracef("stream_event#%d action=drop_non_progress_event", streamEventIndex)
 						continue
 					}
@@ -1269,18 +1279,35 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 				if ra.metrics != nil {
 					ra.metrics.MarkTerminalSeen()
 				}
-				stopTimer(idleTimer)
-				idleTimer = nil
-				idleC = nil
+				if !ra.shouldStopAfterStreamTerminal() {
+					// Chat may send a separate usage tail before [DONE].
+					grace := 5 * time.Second
+					if relayStreamIdleTimeout > 0 {
+						grace = min(grace, relayStreamIdleTimeout)
+					}
+					if idleTimer == nil {
+						idleTimer = time.NewTimer(grace)
+						defer idleTimer.Stop()
+						idleC = idleTimer.C
+					} else {
+						resetTimer(idleTimer, grace)
+					}
+				} else {
+					stopTimer(idleTimer)
+					idleC = nil
+				}
 			}
-
 			if responsesPassthrough && firstToken && !responsesProgress.Meaningful && !terminal {
+				preludeBytes += len(data)
+				if preludeBytes > maxSSEEventSize || len(pendingPrelude) >= 4096 {
+					return fmt.Errorf("response prelude buffer limit exceeded")
+				}
 				pendingPrelude = append(pendingPrelude, pendingSSEChunk{data: r.data, encoded: data})
 				ra.tracef("stream_event#%d action=buffer_prelude buffered_chunks=%d", streamEventIndex, len(pendingPrelude))
 				continue
 			}
 
-			if idleTimer != nil && !sawTerminalEvent {
+			if idleTimer != nil && !sawTerminalEvent && !responsesPassthrough {
 				resetTimer(idleTimer, relayStreamIdleTimeout)
 			}
 
