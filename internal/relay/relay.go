@@ -494,6 +494,10 @@ func (ra *relayAttempt) attempt() attemptResult {
 	}
 
 	// ====== 失败 ======
+	written := ra.c.Writer.Written()
+	if written {
+		ra.collectResponse()
+	}
 	ra.metrics.reserveUsage()
 	op.ChannelKeyUpdate(ra.usedKey, ra.metrics.Stats.TotalCost())
 	ra.metrics.noteLiveFailure(statusCode)
@@ -507,11 +511,9 @@ func (ra *relayAttempt) attempt() attemptResult {
 		balancer.ReleaseProbe(ra.channel.ID, ra.usedKey.ID, ra.iter.CircuitModel())
 	}
 
-	written := ra.c.Writer.Written()
 	ra.tracef("attempt_result: channel=%s failed status=%d written=%t error=%s", ra.channel.Name, statusCode, written, logError)
 	if written {
 		ra.emitStreamFailureTrailer(ra.c.Request.Context(), fwdErr)
-		ra.collectResponse()
 	}
 	nonRetryable := ra.shouldStopCrossRouteRetry(fwdErr) || stopAtClientError(statusCode) || ra.c.Request.Context().Err() != nil
 	if ra.metrics.skipBodyCapture.Load() && !mediaRejectedBeforeProcessing(statusCode) {
@@ -1262,7 +1264,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 					data = formatSSEDataString(r.data)
 				}
 
-				if idleTimer != nil && !sawTerminalEvent && (!responsesPassthrough || responsesProgress.KeepAlive) {
+				if idleTimer != nil && !sawTerminalEvent && (!responsesPassthrough || responsesProgress.Meaningful || firstToken && responsesProgress.KeepAlive) {
 					resetTimer(idleTimer, relayStreamIdleTimeout)
 				}
 
