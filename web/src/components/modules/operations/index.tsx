@@ -19,13 +19,14 @@ import { useTranslations } from 'next-intl';
 import { apiClient } from '@/api/client';
 import { cn } from '@/lib/utils';
 import { HelpTip } from '@/components/common/HelpTip';
+import { Switch } from '@/components/ui/switch';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { PageWrapper } from '@/components/common/PageWrapper';
 
 const base = '/api/v1/operations';
 const panel = 'bg-card rounded-3xl border border-border p-4 md:p-5 custom-shadow min-w-0';
-const control = 'bg-background rounded-xl text-sm border px-3 h-9 min-w-0';
 const action =
     'inline-flex items-center gap-2 rounded-xl bg-secondary text-secondary-foreground text-sm px-3 h-9 hover:opacity-80 disabled:opacity-50 cursor-pointer';
 const tabs = [
@@ -554,76 +555,74 @@ function Automation() {
                     }}
                 >
                     <section className={panel + ' space-y-4'}>
-                        <h3 className="font-medium text-base">{t('alerts')}</h3>
-                        <label className="flex gap-2">
-                            <input
-                                type="checkbox"
-                                checked={p.Alerts}
-                                onChange={(e) => apply({ Alerts: e.target.checked })}
-                            />
-                            {t('monitor')}
-                        </label>
-                        <p className="text-muted-foreground leading-6">{t('alertNote')}</p>
-                        <label className="flex justify-between gap-2 items-center">
+                        <h3 className="flex items-center gap-2 text-base font-medium">
+                            {t('alerts')}
+                            <HelpTip label={t('alerts')}>{t('alertNote')}</HelpTip>
+                        </h3>
+                        <div className="flex items-center justify-between gap-2">
+                            <label htmlFor="monitor">{t('monitor')}</label>
+                            <Switch id="monitor" checked={p.Alerts} onCheckedChange={Alerts => apply({ Alerts })} />
+                        </div>
+                        <label className="flex items-center justify-between gap-3">
                             {t('threshold')}
-                            <input
-                                className={control + ' w-24'}
+                            <Input
+                                className="h-8 w-20 shrink-0 rounded-xl"
                                 type="number"
                                 required
                                 min={1}
                                 max={100}
                                 value={p.FailurePercent || ''}
-                                onChange={(e) => apply({ FailurePercent: Number(e.target.value) })}
+                                onChange={e => apply({ FailurePercent: Number(e.target.value) })}
                             />
                         </label>
-                        <label className="flex gap-2">
-                            <input
-                                type="checkbox"
+                        <div className="flex items-center gap-2">
+                            <label htmlFor="webhook">{t('hook')}</label>
+                            <HelpTip label={t('hook')}>{t('hookNote')}</HelpTip>
+                            <Switch
+                                id="webhook"
+                                className="ml-auto"
                                 checked={p.Webhook}
                                 disabled={!q.data?.HasWebhook && !p.Webhook}
-                                onChange={(e) => apply({ Webhook: e.target.checked })}
+                                onCheckedChange={Webhook => apply({ Webhook })}
                             />
-                            {t('hook')}
-                        </label>
-                        {!q.data?.HasWebhook && <p className="text-muted-foreground text-xs">{t('hookNote')}</p>}
+                        </div>
                     </section>
                     <section className={panel + ' space-y-4'}>
-                        <h3 className="font-medium text-base">{t('backup')}</h3>
-                        <p className="text-muted-foreground leading-6">{t('backupNote')}</p>
-                        <label className="flex justify-between gap-2 items-center">
+                        <h3 className="flex items-center gap-2 text-base font-medium">
+                            {t('backup')}
+                            <HelpTip label={t('backup')}>{t('backupNote')}</HelpTip>
+                        </h3>
+                        <label className="flex items-center justify-between gap-3">
                             {t('keep')}
-                            <input
-                                className={control + ' w-24'}
+                            <Input
+                                className="h-8 w-20 shrink-0 rounded-xl"
                                 type="number"
                                 placeholder="0"
                                 min={0}
                                 max={90}
                                 value={p.Keep || ''}
-                                onChange={(e) => apply({ Keep: Number(e.target.value) })}
+                                onChange={e => apply({ Keep: Number(e.target.value) })}
                             />
                         </label>
-                        <p className="text-xs text-muted-foreground">{q.data?.Backup || t('noBackup')}</p>
+                        <p className="break-all text-xs text-muted-foreground">{q.data?.Backup || t('noBackup')}</p>
                     </section>
-                    <section className={panel + ' lg:col-span-2 flex flex-wrap gap-3 items-center justify-between'}>
-                        <div>
+                    <section className={panel + ' flex flex-wrap items-center justify-between gap-3 lg:col-span-2'}>
+                        <div className="min-w-0 space-y-1">
                             <p className="text-muted-foreground">
-                                {t('lastCheck')}{' '}
-                                {q.data?.Checked ? new Date(q.data.Checked * 1000).toLocaleString() : '—'}
+                                {t('lastCheck')} {q.data?.Checked ? new Date(q.data.Checked * 1000).toLocaleString() : '—'}
                             </p>
-                            {q.data?.Alerts.map((code) => (
-                                <p className="text-amber-600 mt-2" key={code}>
+                            {q.data?.Alerts.map(code => (
+                                <p className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400" key={code}>
+                                    <CircleAlert className="size-3.5 shrink-0" />
                                     {t(code)}
                                 </p>
                             ))}
-                            {save.isError && <p className="text-destructive">{t('failed')}</p>}
-                            {save.isSuccess && <p className="text-emerald-600">{t('saved')}</p>}
+                            {save.isError && <p role="alert" className="text-destructive">{t('failed')}</p>}
+                            {save.isSuccess && <p role="status" className="text-emerald-600">{t('saved')}</p>}
                         </div>
-                        <button
-                            className="rounded-xl py-2.5 px-4 cursor-pointer bg-primary text-primary-foreground disabled:opacity-50"
-                            disabled={save.isPending}
-                        >
+                        <Button className="w-full rounded-xl sm:w-auto" disabled={save.isPending}>
                             {save.isPending ? t('testing') : t('savePolicy')}
-                        </button>
+                        </Button>
                     </section>
                 </form>
             )}
