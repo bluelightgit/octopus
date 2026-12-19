@@ -790,6 +790,10 @@
         "key_expiring": "存在已過期或即將到期的 Key",
         "budget_warning": "有 Key 已用至少 80% 的預算",
         "backup_failed": "備份失敗",
-        "hook_failed": "Webhook 通知失敗"
+        "hook_failed": "Webhook 通知失敗",
+        "connections": "WebSocket 連線",
+        "lastFailure": "上次失敗",
+        "idle": "閒置連線",
+        "latency": "首響"
     }
 }

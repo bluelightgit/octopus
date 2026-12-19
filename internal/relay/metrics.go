@@ -112,6 +112,13 @@ func (m *RelayMetrics) SetFirstTokenTime(t time.Time) {
 		return
 	}
 	m.FirstTokenTime = t
+	if m.live != nil {
+		runtimeRequests.Lock()
+		m.live.FirstMS = max(1, t.Sub(m.StartTime).Milliseconds())
+		m.live.State = "receiving"
+		m.live.Last = t.UnixMilli()
+		runtimeRequests.Unlock()
+	}
 }
 
 func (m *RelayMetrics) RecordUpstreamEvent(t time.Time) {
@@ -410,7 +417,12 @@ func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, dur
 		if !success {
 			relayLog.Outcome = "failed"
 		}
-		if errors.Is(err, context.Canceled) {
+		if errors.Is(err, context.DeadlineExceeded) {
+			relayLog.Outcome = "timeout"
+		}
+		if m.wasStopped() {
+			relayLog.Outcome = "cancelled"
+		} else if errors.Is(err, context.Canceled) {
 			relayLog.Outcome = "client_disconnected"
 		}
 	}

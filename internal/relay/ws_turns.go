@@ -25,6 +25,7 @@ type wsTurn struct {
 	last    time.Time
 }
 type wsTurns struct {
+	connection   string
 	cancel       context.CancelFunc
 	firstTimeout time.Duration
 	parent       context.Context
@@ -73,9 +74,22 @@ func (t *wsTurns) add(payload []byte, m *RelayMetrics) {
 	defer t.mu.Unlock()
 	if t.session.channel != nil {
 		stop := m.track("websocket", t.cancel)
+		runtimeRequests.Lock()
+		m.live.Connection = t.connection
+		runtimeRequests.Unlock()
 		m.routeLive(t.session.channel.ID, t.session.channel.Name, t.session.upstreamModel)
 		release := turn.release
-		turn.release = func() { stop(); release() }
+		turn.release = func() {
+			stop()
+			release()
+			runtimeRequests.Lock()
+			if socket := runtimeRequests.rows[t.connection]; socket != nil {
+				socket.Last = time.Now().UnixMilli()
+				socket.Events += m.UpstreamEventCount
+				socket.Attempts++
+			}
+			runtimeRequests.Unlock()
+		}
 	}
 	t.pending = append(t.pending, turn)
 }
@@ -93,7 +107,7 @@ func (t *wsTurns) observe(kind int, p []byte) {
 	defer t.mu.Unlock()
 	for i, tr := range t.pending {
 		m := tr.m
-		if tr.lane != e.StreamID || (id != "" && m.ResponseID != "" && m.ResponseID != id) {
+		if e.StreamID != "" && tr.lane != e.StreamID || id != "" && m.ResponseID != "" && m.ResponseID != id {
 			continue
 		}
 		if id != "" {
@@ -117,11 +131,10 @@ func (t *wsTurns) observe(kind int, p []byte) {
 		m.RecordUpstreamEventType(e.Type)
 		m.RecordUpstreamEvent(now)
 		m.RecordClientChunk(now, p)
-		if e.Type != "ping" && e.Type != "pong" && e.Type != "response.heartbeat" {
+		progress := inspectResponsesEvent(string(p))
+		if progress.Meaningful || progress.Terminal {
 			tr.last = now
-			if e.Type != "response.created" && e.Type != "response.queued" && e.Type != "response.in_progress" {
-				m.SetFirstTokenTime(now)
-			}
+			m.SetFirstTokenTime(now)
 		}
 		if !isResponsesWebsocketTerminalEvent(e.Type) && e.Type != "error" {
 			return

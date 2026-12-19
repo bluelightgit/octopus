@@ -33,6 +33,11 @@ func (m *RelayMetrics) bindResponse(groupID int, route affinityRoute, name, id s
 		return
 	}
 	m.ResponseID = id
+	if m.live != nil {
+		runtimeRequests.Lock()
+		m.live.Response = id
+		runtimeRequests.Unlock()
+	}
 	binding := model.ResponseBinding{Owner: m.APIKeyID, Digest: hashAffinityString(id), GroupID: groupID, GroupName: m.RequestModel, ChannelID: route.ChannelID, ChannelKeyID: route.ChannelKeyID, GrantID: route.ChannelGrantID, UpstreamModel: name, EndpointDigest: hashAffinityString(normalizeAffinityBaseURL(route.BaseURL)), ExpiresAt: time.Now().Add(24 * time.Hour).Unix()}
 	if err := db.GetDB().Clauses(clause.OnConflict{DoNothing: true}).Create(&binding).Error; err != nil {
 		m.RecordExecutionTrace("response_binding_failed")

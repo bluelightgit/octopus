@@ -494,6 +494,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 
 	// ====== 失败 ======
 	op.ChannelKeyUpdate(ra.usedKey, 0)
+	ra.metrics.noteLiveFailure(statusCode)
 	logError := ra.metrics.relayLogError(fwdErr)
 	span.End(dbmodel.AttemptFailed, statusCode, logError)
 

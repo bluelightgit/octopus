@@ -790,6 +790,10 @@
         "key_expiring": "An enabled key is expiring or expired",
         "budget_warning": "A key has used at least 80% of budget",
         "backup_failed": "Backup failed",
-        "hook_failed": "Webhook delivery failed"
+        "hook_failed": "Webhook delivery failed",
+        "connections": "WebSockets",
+        "lastFailure": "Last failure",
+        "idle": "Idle",
+        "latency": "First output"
     }
 }

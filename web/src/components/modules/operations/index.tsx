@@ -30,6 +30,10 @@ const tabs = [
     ['automation', Settings2],
 ] as const;
 type Active = {
+    Connection: string;
+    Response: string;
+    FirstMS: number;
+    LastFailure: string;
     ID: string;
     Model: string;
     Actual: string;
@@ -153,10 +157,13 @@ function Live() {
         <div className="space-y-4">
             <Counters
                 values={[
-                    [t('active'), rows.length],
+                    [t('active'), rows.filter((r) => r.State !== 'idle').length],
                     [t('receiving'), rows.filter((r) => r.State === 'receiving').length],
                     [t('waiting'), rows.filter((r) => r.State === 'waiting').length],
-                    [t('longest'), (rows.length ? seconds(rows[0].Started) : 0) + 's'],
+                    [
+                        t('connections'),
+                        new Set(rows.filter((r) => r.Protocol === 'websocket').map((r) => r.Connection || r.ID)).size,
+                    ],
                 ]}
             />
             <div className="flex items-center justify-between text-sm text-muted-foreground">
@@ -188,6 +195,7 @@ function Live() {
                                     [t('last'), seconds(r.Last) + 's'],
                                     [t('events'), r.Events],
                                     [t('attempts'), r.Attempts],
+                                    ...(r.FirstMS ? [[t('latency'), r.FirstMS + ' ms']] : []),
                                 ].map(([k, v]) => (
                                     <span key={k}>
                                         <span className="text-muted-foreground">{k} </span>
@@ -203,6 +211,16 @@ function Live() {
                                     <p className="truncate mt-1" title={r.Session}>
                                         {r.Session || '—'}
                                     </p>
+                                    {r.Response && (
+                                        <p className="truncate mt-1" title={r.Response}>
+                                            {r.Response}
+                                        </p>
+                                    )}
+                                    {r.LastFailure && (
+                                        <p className="truncate mt-1 text-amber-600">
+                                            {t('lastFailure')} {r.LastFailure}
+                                        </p>
+                                    )}
                                 </div>
                                 <button
                                     disabled={stop.isPending}
@@ -333,7 +351,7 @@ function Health() {
                                         .join(' · ')}
                                 </div>
                             </div>
-                            {r.KeyID && r.State !== 'disabled' ? <Check row={r} /> : <div />}
+                            {r.KeyID > 0 && r.State !== 'disabled' ? <Check row={r} /> : <div />}
                         </article>
                     ))}
                 </div>

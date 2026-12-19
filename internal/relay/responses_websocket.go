@@ -198,6 +198,7 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	stopAccepting := time.Now().Add(session.maxLifetime - min(5*time.Second, session.maxLifetime/10))
 	turns := &wsTurns{cancel: closeSocket, parent: requestContext, firstTimeout: first, session: session, ctx: context.WithoutCancel(requestContext), initial: metrics}
 	session.turns = turns
+	defer turns.trackConnection()()
 	session.prepareClientFrame = func(kind int, payload []byte) ([]byte, error) {
 		if kind != websocket.TextMessage || detectResponsesWebsocketEventType(payload) != "response.create" {
 			return payload, nil
