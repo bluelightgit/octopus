@@ -16,7 +16,8 @@ import { getModelIcon } from '@/lib/model-icons';
 import { GroupProtocolFamily, GroupProtocolRoutingMode, GroupRouteAffinityMode, type GroupMode } from '@/api/endpoints/group';
 import type { SelectedMember } from './ItemList';
 import { MemberList } from './ItemList';
-import { matchesGroupName, memberKey, normalizeKey, MODE_LABELS, useGroupModelChannels } from './utils';
+import { ModePicker } from './ModePicker';
+import { matchesGroupName, memberKey, normalizeKey, useGroupModelChannels } from './utils';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
 
 
@@ -389,9 +390,9 @@ export function GroupEditor({
 
     return (
         <form onSubmit={handleSubmit} className="flex flex-col h-full min-h-0 ">
-            <div className="flex-1 min-h-0 overflow-hidden px-1">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-1">
                 <FieldGroup className="gap-4 flex flex-col min-h-0 h-full">
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div className="grid shrink-0 grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                         <Field>
                             <FieldLabel htmlFor="group-name">{t('form.name')}</FieldLabel>
                             <Input
@@ -545,25 +546,10 @@ export function GroupEditor({
                         )}
                     </div>
 
-                    {/* Mode */}
-                    <div className="grid grid-cols-2 gap-1">
-                        {(Object.keys(MODE_LABELS).map(Number) as GroupMode[]).map((m) => (
-                            <button
-                                key={m}
-                                type="button"
-                                onClick={() => setMode(m)}
-                                className={cn(
-                                    'flex-1 py-1 text-xs rounded-lg transition-colors',
-                                    mode === m ? 'bg-primary text-primary-foreground' : 'bg-muted hover:bg-muted/80'
-                                )}
-                            >
-                                {t(`mode.${MODE_LABELS[m]}`)}
-                            </button>
-                        ))}
-                    </div>
+                    <ModePicker value={mode} onChange={setMode} />
 
-                    <div className="flex-1 min-h-0">
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 h-full min-h-0">
+                    <div className="flex-1 min-h-96 md:min-h-44">
+                        <div className="grid grid-cols-1 grid-rows-2 md:grid-cols-2 md:grid-rows-1 gap-4 h-full min-h-0">
                             <ModelPickerSection
                                 modelChannels={modelChannels}
                                 selectedMembers={selectedMembers}

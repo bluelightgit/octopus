@@ -469,7 +469,10 @@
             "throughput": "Throughput",
             "lowestPrice": "Price",
             "reliability": "Reliability",
-            "balanced": "Balanced"
+            "balanced": "Balanced",
+            "picker": "Routing mode",
+            "basic": "Standard",
+            "dynamic": "Dynamic"
         },
         "protocolFamily": {
             "auto": "Auto Detect",

@@ -469,7 +469,10 @@
             "throughput": "吞吐優先",
             "lowestPrice": "低價優先",
             "reliability": "成功率優先",
-            "balanced": "綜合調度"
+            "balanced": "綜合調度",
+            "picker": "調度模式",
+            "basic": "基礎調度",
+            "dynamic": "動態調度"
         },
         "protocolFamily": {
             "auto": "自動識別",

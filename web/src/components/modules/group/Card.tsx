@@ -5,14 +5,14 @@ import { Trash2, X, Pencil } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { type Group, useDeleteGroup, useUpdateGroup } from '@/api/endpoints/group';
 import { useTranslations } from 'next-intl';
-import { cn } from '@/lib/utils';
+import { ModePicker } from './ModePicker';
 import { toast } from '@/components/common/Toast';
 import { CopyIconButton } from '@/components/common/CopyButton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
 import type { SelectedMember } from './ItemList';
 import { MemberList } from './ItemList';
 import { GroupEditor, type GroupEditorValues } from './Editor';
-import { memberKey, modelChannelKey, MODE_LABELS, useGroupModelChannels } from './utils';
+import { memberKey, modelChannelKey, useGroupModelChannels } from './utils';
 import { GroupMode, GroupProtocolFamily, GroupProtocolRoutingMode, GroupRouteAffinityMode, type GroupUpdateRequest } from '@/api/endpoints/group';
 import {
     MorphingDialog,
@@ -328,29 +328,15 @@ export function GroupCard({ group }: { group: Group }) {
                 </AnimatePresence>
             </header>
 
-            {/* Mode: quick switch (no need to enter Edit) */}
-            <div className="grid grid-cols-2 gap-1 mb-3">
-                {(Object.keys(MODE_LABELS).map(Number) as GroupMode[]).map((m) => (
-                    <button
-                        key={m}
-                        type="button"
-                        aria-disabled={isUpdatingMode || !group.id}
-                        onClick={() => {
-                            if (isUpdatingMode || !group.id) return;
-                            if (m === group.mode) return;
-                            updateGroup.mutate({ id: group.id!, mode: m }, { onSuccess, onError });
-                        }}
-                        className={cn(
-                            'flex-1 py-1 text-xs rounded-lg transition-colors',
-                            group.mode === m ? 'bg-primary text-primary-foreground' : 'bg-muted hover:bg-muted/80',
-                            // Keep visuals stable (no opacity/disabled flicker) while still preventing double-submit via onClick guard.
-                            (!group.id) && 'cursor-not-allowed opacity-50'
-                        )}
-                    >
-                        {t(`mode.${MODE_LABELS[m]}`)}
-                    </button>
-                ))}
-            </div>
+            <ModePicker
+                className="mb-3"
+                value={group.mode}
+                disabled={!group.id || isUpdatingMode}
+                onChange={(mode) => {
+                    if (!group.id || isUpdatingMode || mode === group.mode) return;
+                    updateGroup.mutate({ id: group.id, mode }, { onSuccess, onError });
+                }}
+            />
 
             <section className="rounded-xl border border-border/50 bg-muted/30 overflow-hidden relative h-101">
                 <MemberList
