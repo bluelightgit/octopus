@@ -33,7 +33,8 @@ export function ModePicker({ value, onChange, disabled, className }: ModePickerP
                         disabled={disabled}
                         onClick={() => onChange(mode)}
                         className={cn(
-                            'hidden flex-1 whitespace-nowrap rounded-lg transition-colors',
+                            'hidden whitespace-nowrap rounded-lg transition-colors',
+                            advanced ? 'flex-auto px-1' : 'flex-1',
                             english ? '@min-[28rem]/modes:block' : '@min-[18rem]/modes:block',
                             value === mode ? 'bg-primary text-primary-foreground' : 'bg-muted hover:bg-muted/80',
                         )}
@@ -48,7 +49,7 @@ export function ModePicker({ value, onChange, disabled, className }: ModePickerP
                         className={cn(
                             'data-[size=sm]:h-6 flex-1 rounded-lg px-2 py-0 gap-1 border-none shadow-none text-xs bg-muted hover:bg-muted/80',
                             english ? '@min-[28rem]/modes:flex-none' : '@min-[18rem]/modes:flex-none',
-                            advanced && 'bg-primary text-primary-foreground hover:bg-primary/90 [&_svg]:text-current',
+                            advanced && 'gap-0.5 bg-primary px-1.5 text-primary-foreground hover:bg-primary/90 [&_svg]:size-3.5 [&_svg]:text-current',
                         )}
                     >
                         <span className={cn(english ? '@min-[28rem]/modes:hidden' : '@min-[18rem]/modes:hidden')}>{t('picker')}</span>

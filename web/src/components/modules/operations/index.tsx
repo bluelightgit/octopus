@@ -453,7 +453,7 @@ function Analysis() {
         <div className="space-y-4">
             <div className="flex items-center gap-2">
                 <Select value={by} onValueChange={setBy}>
-                    <SelectTrigger aria-label={t('dimension')} className="min-w-0 rounded-xl bg-card">
+                    <SelectTrigger aria-label={t('dimension')} className="min-w-0 rounded-xl bg-card max-sm:gap-1 max-sm:px-2 max-sm:text-xs">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="rounded-xl">
@@ -463,7 +463,7 @@ function Analysis() {
                     </SelectContent>
                 </Select>
                 <Select value={days} onValueChange={setDays}>
-                    <SelectTrigger aria-label={t('period')} className="min-w-0 rounded-xl bg-card">
+                    <SelectTrigger aria-label={t('period')} className="min-w-0 rounded-xl bg-card max-sm:gap-1 max-sm:px-2 max-sm:text-xs">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="rounded-xl">

@@ -257,7 +257,7 @@
                 "monthly_budget": "Monthly budget ($)",
                 "rpm": "Requests per minute",
                 "tpm": "Tokens per minute",
-                "limits": "Limits & budgets",
+                "limits": "Limits",
                 "limitNote": "0 means unlimited. Concurrency and per-minute limits apply per instance. Budgets use UTC. Token and cost limits apply to subsequent requests after settlement. Unpriced usage is excluded.",
                 "general": "General"
             },

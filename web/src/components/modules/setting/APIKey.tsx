@@ -184,242 +184,243 @@ function APIKeyForm({ apiKey, isPending, submitLabel, onSubmit, onClose }: APIKe
     }, [form, onSubmit]);
 
     return (
-        <form onSubmit={handleSubmit} className="grid gap-2">
-            <label className="grid gap-1 text-xs text-muted-foreground">
-                {t('apiKey.form.name')}
-                <Input
-                    type="text"
-                    value={form.name}
-                    onChange={(e) => updateForm({ name: e.target.value })}
-                    className="h-9 text-sm rounded-xl"
-                    disabled={isPending}
-                    required
-                />
-            </label>
+        <form onSubmit={handleSubmit} className="flex max-h-[calc(80dvh-2.625rem)] min-w-0 flex-col gap-2">
+            <div className="-m-1 grid grid-cols-1 gap-2 overflow-y-auto overscroll-contain p-1">
+                <label className="grid min-w-0 grid-cols-1 gap-1 text-xs text-muted-foreground">
+                    {t('apiKey.form.name')}
+                    <Input
+                        type="text"
+                        value={form.name}
+                        onChange={(e) => updateForm({ name: e.target.value })}
+                        className="h-9 text-sm rounded-xl"
+                        disabled={isPending}
+                        required
+                    />
+                </label>
 
-            <label className="grid gap-1 text-xs text-muted-foreground">
-                {t('apiKey.form.value')}
-                <Input
-                    type="text"
-                    value={form.api_key}
-                    onChange={(e) => updateForm({ api_key: e.target.value })}
-                    placeholder={t('apiKey.form.valuePlaceholder')}
-                    className="h-9 text-sm rounded-xl"
-                    disabled={isPending}
-                />
-            </label>
+                <label className="grid min-w-0 grid-cols-1 gap-1 text-xs text-muted-foreground">
+                    {t('apiKey.form.value')}
+                    <Input
+                        type="text"
+                        value={form.api_key}
+                        onChange={(e) => updateForm({ api_key: e.target.value })}
+                        placeholder={t('apiKey.form.valuePlaceholder')}
+                        className="h-9 text-sm rounded-xl"
+                        disabled={isPending}
+                    />
+                </label>
 
-            <div className="flex items-center gap-2">
-                <div className="flex min-w-0 flex-1 gap-1 rounded-xl bg-muted p-1">
-                    {(['general', 'limits'] as const).map(tab => (
-                        <button
-                            key={tab}
-                            type="button"
-                            aria-pressed={limitsOpen === (tab === 'limits')}
-                            disabled={isPending}
-                            onClick={e => {
-                                const invalid = e.currentTarget.form?.querySelector<HTMLInputElement>('fieldset:enabled input:invalid');
-                                if (invalid) invalid.reportValidity();
-                                else setLimitsOpen(tab === 'limits');
-                            }}
-                            className="h-6 min-w-0 flex-1 truncate rounded-lg px-1 text-xs text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm"
-                        >
-                            {t('apiKey.form.' + tab)}
-                            {tab === 'limits' && limitCount > 0 && <span className="ml-1 text-primary">{limitCount}</span>}
-                        </button>
-                    ))}
+                <div className="flex items-center gap-2">
+                    <div className="flex min-w-0 flex-1 gap-1 rounded-xl bg-muted p-1">
+                        {(['general', 'limits'] as const).map(tab => (
+                            <button
+                                key={tab}
+                                type="button"
+                                aria-pressed={limitsOpen === (tab === 'limits')}
+                                disabled={isPending}
+                                onClick={e => {
+                                    const invalid = e.currentTarget.form?.querySelector<HTMLInputElement>('fieldset:enabled input:invalid');
+                                    if (invalid) invalid.reportValidity();
+                                    else setLimitsOpen(tab === 'limits');
+                                }}
+                                className="h-6 min-w-0 flex-1 truncate rounded-lg px-1 text-xs text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm"
+                            >
+                                {t('apiKey.form.' + tab)}
+                                {tab === 'limits' && limitCount > 0 && <span className="ml-1 text-primary">{limitCount}</span>}
+                            </button>
+                        ))}
+                    </div>
+                    <HelpTip label={t('apiKey.form.limits')}>{t('apiKey.form.limitNote')}</HelpTip>
                 </div>
-                <HelpTip label={t('apiKey.form.limits')}>{t('apiKey.form.limitNote')}</HelpTip>
-            </div>
-            <div className="grid min-w-0">
-                <fieldset
-                    disabled={limitsOpen}
-                    className={cn('col-start-1 row-start-1 grid min-w-0 content-start gap-2', limitsOpen && 'invisible')}
-                >
-                    <div className="grid gap-1 text-xs text-muted-foreground">
-                        {t('apiKey.form.maxCost')}
-                        <div className="flex items-center gap-2">
-                            <div className="relative flex-1">
-                                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">$</span>
-                                <Input
-                                    type="text"
-                                    inputMode="decimal"
-                                    placeholder={t('apiKey.form.maxCostPlaceholder')}
-                                    value={maxCostInput}
-                                    onChange={(e) => handleMaxCostChange(e.target.value)}
-                                    className="h-9 text-sm rounded-xl pl-7"
-                                    disabled={isPending}
-                                />
-                            </div>
-                            <button
-                                type="button"
-                                onClick={handleClearMaxCost}
-                                disabled={isPending}
-                                aria-pressed={isUnlimitedCost}
-                                className={cn(
-                                    'h-9 px-3 rounded-xl border text-sm transition-colors shrink-0',
-                                    isUnlimitedCost
-                                        ? 'bg-primary text-primary-foreground border-primary/30'
-                                        : 'border-border bg-muted/20 text-foreground hover:bg-muted/30',
-                                    isPending && 'opacity-50 cursor-not-allowed'
-                                )}
-                            >
-                                {t('apiKey.form.unlimited')}
-                            </button>
-                        </div>
-                    </div>
-
-                    <div className="grid gap-1 text-xs text-muted-foreground">
-                        <div className="flex items-center gap-1.5">
-                            <label htmlFor={mediaId}>{t('apiKey.form.mediaDailyLimit')}</label>
-                            <HelpTip label={t('apiKey.form.mediaDailyLimit')}>{t('apiKey.form.mediaDailyLimitHint')}</HelpTip>
-                        </div>
-                        <Input
-                            id={mediaId}
-                            type="number"
-                            min={0}
-                            step={1}
-                            placeholder="0"
-                            value={form.media_daily_limit || ''}
-                            onChange={(e) => updateForm({ media_daily_limit: Number(e.target.value) })}
-                            className="h-9 text-sm rounded-xl"
-                            disabled={isPending}
-                        />
-                    </div>
-
-                    <div className="grid gap-1 text-xs text-muted-foreground">
-                        {t('apiKey.form.expireAt')}
-                        <div className="flex items-center gap-2 relative">
-                            <Popover
-                                open={expireOpen && !neverExpire}
-                                onOpenChange={setExpireOpen}
-                            >
-                                <PopoverTrigger asChild>
-                                    <button
-                                        type="button"
-                                        disabled={isPending || neverExpire}
-                                        className="h-9 min-w-0 flex-1 flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/20 px-3 text-sm text-foreground transition-colors hover:bg-muted/30 disabled:opacity-50"
-                                    >
-                                        <span className="truncate">{expireLabel}</span>
-                                        <CalendarDays className="size-4 text-muted-foreground" />
-                                    </button>
-                                </PopoverTrigger>
-                                <PopoverContent
-                                    align="start"
-                                    side="bottom"
-                                    sideOffset={8}
-                                    className="w-fit rounded-2xl border border-border/60 shadow-xl overflow-hidden bg-card p-0"
-                                >
-                                    <Calendar
-                                        mode="single"
-                                        selected={expireDate}
-                                        onSelect={handleSelectDate}
+                <div className="grid min-w-0 grid-cols-1">
+                    <fieldset
+                        disabled={limitsOpen}
+                        className={cn('col-start-1 row-start-1 grid min-w-0 grid-cols-1 content-start gap-2', limitsOpen && 'invisible')}
+                    >
+                        <div className="grid min-w-0 grid-cols-1 gap-1 text-xs text-muted-foreground">
+                            {t('apiKey.form.maxCost')}
+                            <div className="flex items-center gap-2">
+                                <div className="relative min-w-0 flex-1">
+                                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">$</span>
+                                    <Input
+                                        type="text"
+                                        inputMode="decimal"
+                                        placeholder={t('apiKey.form.maxCostPlaceholder')}
+                                        value={maxCostInput}
+                                        onChange={(e) => handleMaxCostChange(e.target.value)}
+                                        className="h-9 text-sm rounded-xl pl-7"
                                         disabled={isPending}
-                                        classNames={{ today: '' }}
                                     />
-                                </PopoverContent>
-                            </Popover>
-
-                            <Input
-                                type="text"
-                                value={expireTime}
-                                onChange={(e) => setExpireTime(e.target.value.replace(/[^\d:]/g, '').slice(0, 5))}
-                                onBlur={handleTimeBlur}
-                                className="h-9 w-[72px] sm:w-[92px] text-sm rounded-xl"
-                                disabled={isPending || neverExpire || !expireDate}
-                                inputMode="numeric"
-                                placeholder="HH:mm"
-                            />
-
-                            <button
-                                type="button"
-                                onClick={handleToggleNeverExpire}
-                                disabled={isPending}
-                                aria-pressed={neverExpire}
-                                className={cn(
-                                    'h-9 px-3 rounded-xl border text-sm transition-colors whitespace-nowrap shrink-0',
-                                    neverExpire
-                                        ? 'bg-primary text-primary-foreground border-primary/30'
-                                        : 'border-border bg-muted/20 text-foreground hover:bg-muted/30',
-                                    isPending && 'opacity-50 cursor-not-allowed'
-                                )}
-                            >
-                                {t('apiKey.form.neverExpire')}
-                            </button>
-                        </div>
-                    </div>
-
-                    <div className="grid gap-1">
-                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                            {t('apiKey.form.supportedModels')}
-                            <HelpTip label={t('apiKey.form.supportedModels')}>{t('apiKey.form.modelsHint')}</HelpTip>
-                        </div>
-                        <div className="max-h-40 overflow-auto rounded-xl p-2">
-                            {availableModels.length === 0 ? (
-                                <div className="text-xs text-muted-foreground py-2 text-center">
-                                    {t('apiKey.form.noModels')}
                                 </div>
-                            ) : (
-                                <div className="flex flex-wrap gap-2">
-                                    {availableModels.map((m) => {
-                                        const checked = hasModel(form.supported_models, m);
-                                        return (
-                                            <button
-                                                key={m}
-                                                type="button"
-                                                disabled={isPending}
-                                                onClick={() => updateForm({ supported_models: toggleModel(form.supported_models, m) })}
-                                                className="min-w-0 max-w-full text-left disabled:opacity-50"
-                                            >
-                                                <Badge
-                                                    variant={checked ? 'default' : 'outline'}
-                                                    className={cn(
-                                                        'max-w-full cursor-pointer select-none',
-                                                        !checked && 'bg-background/40 hover:bg-background/70'
-                                                    )}
-                                                >
-                                                    <span className="truncate" title={m}>{m}</span>
-                                                </Badge>
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            )}
+                                <button
+                                    type="button"
+                                    onClick={handleClearMaxCost}
+                                    disabled={isPending}
+                                    aria-pressed={isUnlimitedCost}
+                                    className={cn(
+                                        'h-9 px-3 rounded-xl border text-sm transition-colors shrink-0',
+                                        isUnlimitedCost
+                                            ? 'bg-primary text-primary-foreground border-primary/30'
+                                            : 'border-border bg-muted/20 text-foreground hover:bg-muted/30',
+                                        isPending && 'opacity-50 cursor-not-allowed'
+                                    )}
+                                >
+                                    {t('apiKey.form.unlimited')}
+                                </button>
+                            </div>
                         </div>
-                    </div>
-                </fieldset>
-                <fieldset
-                    disabled={!limitsOpen}
-                    className={cn('col-start-1 row-start-1 grid min-w-0 grid-cols-2 content-start gap-3 text-xs text-muted-foreground', !limitsOpen && 'invisible')}
-                >
-                    {limitFields.map(field => (
-                        <label key={field} className="grid min-w-0 gap-1">
-                            {t('apiKey.form.' + field)}
+
+                        <div className="grid min-w-0 grid-cols-1 gap-1 text-xs text-muted-foreground">
+                            <div className="flex items-center gap-1.5">
+                                <label htmlFor={mediaId}>{t('apiKey.form.mediaDailyLimit')}</label>
+                                <HelpTip label={t('apiKey.form.mediaDailyLimit')}>{t('apiKey.form.mediaDailyLimitHint')}</HelpTip>
+                            </div>
                             <Input
+                                id={mediaId}
                                 type="number"
                                 min={0}
-                                step={field.endsWith('budget') ? 'any' : 1}
+                                step={1}
                                 placeholder="0"
-                                className="h-9 rounded-xl text-sm"
+                                value={form.media_daily_limit || ''}
+                                onChange={(e) => updateForm({ media_daily_limit: Number(e.target.value) })}
+                                className="h-9 text-sm rounded-xl"
                                 disabled={isPending}
-                                defaultValue={form[field] || ''}
-                                onChange={e => updateForm({ [field]: Number(e.target.value) })}
                             />
-                        </label>
-                    ))}
-                </fieldset>
-            </div>
+                        </div>
 
-            <div className="flex items-center justify-between pt-1">
-                <span className="text-xs text-muted-foreground">{t('apiKey.form.enabled')}</span>
-                <Switch
-                    checked={form.enabled ?? true}
-                    onCheckedChange={(checked) => updateForm({ enabled: checked })}
-                    disabled={isPending}
-                />
-            </div>
+                        <div className="grid min-w-0 grid-cols-1 gap-1 text-xs text-muted-foreground">
+                            {t('apiKey.form.expireAt')}
+                            <div className="relative flex min-w-0 items-center gap-2">
+                                <Popover
+                                    open={expireOpen && !neverExpire}
+                                    onOpenChange={setExpireOpen}
+                                >
+                                    <PopoverTrigger asChild>
+                                        <button
+                                            type="button"
+                                            disabled={isPending || neverExpire}
+                                            className="h-9 min-w-0 flex-1 flex items-center justify-between gap-1 rounded-xl border border-border bg-muted/20 px-3 text-sm text-foreground transition-colors hover:bg-muted/30 disabled:opacity-50"
+                                        >
+                                            <span className="truncate">{expireLabel}</span>
+                                            <CalendarDays className="size-4 text-muted-foreground" />
+                                        </button>
+                                    </PopoverTrigger>
+                                    <PopoverContent
+                                        align="start"
+                                        side="bottom"
+                                        sideOffset={8}
+                                        className="w-fit rounded-2xl border border-border/60 shadow-xl overflow-hidden bg-card p-0"
+                                    >
+                                        <Calendar
+                                            mode="single"
+                                            selected={expireDate}
+                                            onSelect={handleSelectDate}
+                                            disabled={isPending}
+                                            classNames={{ today: '' }}
+                                        />
+                                    </PopoverContent>
+                                </Popover>
 
-            <div className="sticky bottom-0 flex gap-2 bg-card pt-2 mt-3">
+                                <Input
+                                    type="text"
+                                    value={expireTime}
+                                    onChange={(e) => setExpireTime(e.target.value.replace(/[^\d:]/g, '').slice(0, 5))}
+                                    onBlur={handleTimeBlur}
+                                    className="h-9 w-[68px] px-2 sm:w-[92px] sm:px-3 text-sm rounded-xl"
+                                    disabled={isPending || neverExpire || !expireDate}
+                                    inputMode="numeric"
+                                    placeholder="HH:mm"
+                                />
+
+                                <button
+                                    type="button"
+                                    onClick={handleToggleNeverExpire}
+                                    disabled={isPending}
+                                    aria-pressed={neverExpire}
+                                    className={cn(
+                                        'h-9 px-3 rounded-xl border text-sm transition-colors whitespace-nowrap shrink-0',
+                                        neverExpire
+                                            ? 'bg-primary text-primary-foreground border-primary/30'
+                                            : 'border-border bg-muted/20 text-foreground hover:bg-muted/30',
+                                        isPending && 'opacity-50 cursor-not-allowed'
+                                    )}
+                                >
+                                    {t('apiKey.form.neverExpire')}
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="grid min-w-0 grid-cols-1 gap-1">
+                            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                                {t('apiKey.form.supportedModels')}
+                                <HelpTip label={t('apiKey.form.supportedModels')}>{t('apiKey.form.modelsHint')}</HelpTip>
+                            </div>
+                            <div className="max-h-40 overflow-auto rounded-xl p-2">
+                                {availableModels.length === 0 ? (
+                                    <div className="text-xs text-muted-foreground py-2 text-center">
+                                        {t('apiKey.form.noModels')}
+                                    </div>
+                                ) : (
+                                    <div className="flex flex-wrap gap-2">
+                                        {availableModels.map((m) => {
+                                            const checked = hasModel(form.supported_models, m);
+                                            return (
+                                                <button
+                                                    key={m}
+                                                    type="button"
+                                                    disabled={isPending}
+                                                    onClick={() => updateForm({ supported_models: toggleModel(form.supported_models, m) })}
+                                                    className="min-w-0 max-w-full text-left disabled:opacity-50"
+                                                >
+                                                    <Badge
+                                                        variant={checked ? 'default' : 'outline'}
+                                                        className={cn(
+                                                            'max-w-full cursor-pointer select-none',
+                                                            !checked && 'bg-background/40 hover:bg-background/70'
+                                                        )}
+                                                    >
+                                                        <span className="truncate" title={m}>{m}</span>
+                                                    </Badge>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </fieldset>
+                    <fieldset
+                        disabled={!limitsOpen}
+                        className={cn('col-start-1 row-start-1 grid min-w-0 grid-cols-2 content-start gap-3 text-xs text-muted-foreground', !limitsOpen && 'invisible')}
+                    >
+                        {limitFields.map(field => (
+                            <label key={field} className="grid min-w-0 gap-1">
+                                {t('apiKey.form.' + field)}
+                                <Input
+                                    type="number"
+                                    min={0}
+                                    step={field.endsWith('budget') ? 'any' : 1}
+                                    placeholder="0"
+                                    className="h-9 rounded-xl text-sm"
+                                    disabled={isPending}
+                                    defaultValue={form[field] || ''}
+                                    onChange={e => updateForm({ [field]: Number(e.target.value) })}
+                                />
+                            </label>
+                        ))}
+                    </fieldset>
+                </div>
+
+                <div className="flex items-center justify-between pt-1">
+                    <span className="text-xs text-muted-foreground">{t('apiKey.form.enabled')}</span>
+                    <Switch
+                        checked={form.enabled ?? true}
+                        onCheckedChange={(checked) => updateForm({ enabled: checked })}
+                        disabled={isPending}
+                    />
+                </div>
+            </div>
+            <div className="mt-3 flex shrink-0 gap-2 pt-2">
                 <button
                     type="button"
                     onClick={onClose}
@@ -472,7 +473,7 @@ function APIKeyFormOverlay({
                 >
                     <motion.div
                         layoutId={layoutId}
-                        className="fixed left-1/2 top-1/2 z-50 max-h-[80dvh] w-[min(420px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain rounded-3xl border border-border bg-card p-5 shadow-lg"
+                        className="fixed left-1/2 top-1/2 z-50 max-h-[80dvh] w-[min(420px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-3xl border border-border bg-card p-5 shadow-lg"
                         transition={{ type: 'spring', stiffness: 400, damping: 30 }}
                     >
                         <Dialog.Title className="sr-only">{t('title')} · {submitLabel}</Dialog.Title>
