@@ -168,6 +168,7 @@ function MorphingDialogContent({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || document.querySelector('[data-slot="dialog-content"], [data-slot="select-content"], [data-slot="popover-content"]')) return;
       if (event.key === 'Escape') {
         setIsOpen(false);
       }
@@ -221,6 +222,7 @@ function MorphingDialogContent({
     },
     (event) => {
       const target = event.target as HTMLElement | null;
+      if (document.querySelector('[data-slot="dialog-content"]')) return true;
       if (target?.closest('[data-slot="select-content"]')) {
         return true;
       }

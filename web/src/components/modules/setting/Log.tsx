@@ -4,6 +4,7 @@ import { useEffect, useState, useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import { ScrollText, Calendar, FileArchive, Trash2 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
+import { HelpTip } from '@/components/common/HelpTip';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { useSettingList, useSetSetting, SettingKey } from '@/api/endpoints/setting';
@@ -141,16 +142,13 @@ export function SettingLog() {
             </div>
 
             <div className="flex items-center justify-between gap-4">
-                <div className="flex items-start gap-3">
+                <div className="flex items-center gap-3">
                     <FileArchive className="h-5 w-5 shrink-0 text-muted-foreground" />
-                    <div>
-                        <label htmlFor="log-capture-media" className="text-sm font-medium">
-                            {t('log.captureMedia.label')}
-                        </label>
-                        <p id="log-capture-media-description" className="mt-1 text-xs text-muted-foreground">
-                            {t('log.captureMedia.description')}
-                        </p>
-                    </div>
+                    <label htmlFor="log-capture-media" className="text-sm font-medium">
+                        {t('log.captureMedia.label')}
+                    </label>
+                    <HelpTip label={t('log.captureMedia.label')}>{t('log.captureMedia.description')}</HelpTip>
+                    <span id="log-capture-media-description" className="sr-only">{t('log.captureMedia.description')}</span>
                 </div>
                 <Switch
                     id="log-capture-media"

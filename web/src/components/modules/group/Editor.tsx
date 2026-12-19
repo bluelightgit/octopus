@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useMemo, useState, type FormEvent } from 'react';
-import { Check, ChevronDownIcon, HelpCircle, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
+import { Check, ChevronDownIcon, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import * as AccordionPrimitive from '@radix-ui/react-accordion';
 import type { LLMChannel } from '@/api/endpoints/model';
@@ -18,7 +18,7 @@ import type { SelectedMember } from './ItemList';
 import { MemberList } from './ItemList';
 import { ModePicker } from './ModePicker';
 import { matchesGroupName, memberKey, normalizeKey, useGroupModelChannels } from './utils';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
+import { HelpTip } from '@/components/common/HelpTip';
 
 
 
@@ -191,19 +191,10 @@ function LabelWithHint({
     hint: string;
 }) {
     return (
-        <FieldLabel htmlFor={htmlFor} className="items-center">
-            <span>{label}</span>
-            <TooltipProvider>
-                <Tooltip>
-                    <TooltipTrigger asChild>
-                        <HelpCircle className="size-4 text-muted-foreground cursor-help" />
-                    </TooltipTrigger>
-                    <TooltipContent>
-                        {hint}
-                    </TooltipContent>
-                </Tooltip>
-            </TooltipProvider>
-        </FieldLabel>
+        <div className="flex items-center gap-2">
+            <FieldLabel htmlFor={htmlFor}>{label}</FieldLabel>
+            <HelpTip label={label}>{hint}</HelpTip>
+        </div>
     );
 }
 
@@ -289,6 +280,7 @@ export function GroupEditor({
 
     const [groupName, setGroupName] = useState(initial?.name ?? '');
     const [matchRegex, setMatchRegex] = useState(initial?.match_regex ?? '');
+    const [showProtocol, setShowProtocol] = useState(false);
     const [mode, setMode] = useState<GroupMode>((initial?.mode ?? 1) as GroupMode);
     const [firstTokenTimeOut, setFirstTokenTimeOut] = useState<number>(initial?.first_token_time_out ?? 0);
     const [sessionKeepTime, setSessionKeepTime] = useState<number>(initial?.session_keep_time ?? 0);
@@ -471,7 +463,20 @@ export function GroupEditor({
                         </Field>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <button
+                        type="button"
+                        aria-expanded={showProtocol}
+                        aria-controls="group-protocol-options"
+                        className="flex shrink-0 items-center justify-between rounded-xl bg-muted px-3 py-2 text-sm md:hidden"
+                        onClick={() => setShowProtocol(!showProtocol)}
+                    >
+                        {t('form.protocolOptions')}
+                        <ChevronDownIcon className={cn('size-4 transition-transform', showProtocol && 'rotate-180')} />
+                    </button>
+                    <div
+                        id="group-protocol-options"
+                        className={cn('shrink-0 grid-cols-1 gap-4 md:grid md:grid-cols-2 lg:grid-cols-3', showProtocol ? 'grid' : 'hidden')}
+                    >
                         <Field>
                             <LabelWithHint
                                 htmlFor="group-preferred-protocol-family"

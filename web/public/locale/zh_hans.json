@@ -257,8 +257,9 @@
                 "monthly_budget": "每月预算 ($)",
                 "rpm": "每分钟请求数",
                 "tpm": "每分钟 Token",
-                "limits": "容量与周期预算",
-                "limitNote": "0 表示不限。并发和每分钟限额按实例计算。预算按 UTC 结算。Token 和费用结算后限制后续请求，未定价格的用量不会扣减预算。"
+                "limits": "限流与预算",
+                "limitNote": "0 表示不限。并发和每分钟限额按实例计算。预算按 UTC 结算。Token 和费用结算后限制后续请求，未定价格的用量不会扣减预算。",
+                "general": "常规"
             },
             "stats": {
                 "noData": "暂无统计数据",
@@ -457,7 +458,8 @@
             "autoAdd": "自动添加",
             "clear": "清空",
             "selectChannel": "渠道",
-            "selectModel": "模型"
+            "selectModel": "模型",
+            "protocolOptions": "协议与路由设置"
         },
         "mode": {
             "roundRobin": "轮询",

@@ -257,8 +257,9 @@
                 "monthly_budget": "Monthly budget ($)",
                 "rpm": "Requests per minute",
                 "tpm": "Tokens per minute",
-                "limits": "Capacity and budgets",
-                "limitNote": "0 means unlimited. Concurrency and per-minute limits apply per instance. Budgets use UTC. Token and cost limits apply to subsequent requests after settlement. Unpriced usage is excluded."
+                "limits": "Limits & budgets",
+                "limitNote": "0 means unlimited. Concurrency and per-minute limits apply per instance. Budgets use UTC. Token and cost limits apply to subsequent requests after settlement. Unpriced usage is excluded.",
+                "general": "General"
             },
             "stats": {
                 "noData": "No statistics available",
@@ -457,7 +458,8 @@
             "autoAdd": "Auto Add",
             "clear": "Clear",
             "selectChannel": "Channel",
-            "selectModel": "Model"
+            "selectModel": "Model",
+            "protocolOptions": "Protocol and routing"
         },
         "mode": {
             "roundRobin": "Round Robin",
