@@ -371,6 +371,9 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 		if code <= 0 {
 			code = http.StatusBadGateway
 		}
+		if ue.RetryAfter != "" {
+			c.Header("Retry-After", ue.RetryAfter)
+		}
 		c.Data(code, ct, ue.Body)
 		metrics.Save(c.Request.Context(), false, lastErr, mergeAttempts(primaryIter, fallbackIter, activeIter))
 		return
@@ -429,12 +432,6 @@ func (ra *relayAttempt) attempt() attemptResult {
 
 		span.End(dbmodel.AttemptSuccess, statusCode, "")
 
-		// Channel 维度统计
-		op.StatsChannelUpdate(ra.channel.ID, dbmodel.StatsMetrics{
-			WaitTime:       span.Duration().Milliseconds(),
-			RequestSuccess: 1,
-		})
-
 		// 熔断器：记录成功
 		balancer.RecordSuccess(ra.channel.ID, ra.usedKey.ID, ra.iter.CircuitModel())
 		// 仅在未启用统一路由亲和时，保留旧的模型级 sticky。
@@ -472,14 +469,12 @@ func (ra *relayAttempt) attempt() attemptResult {
 	logError := ra.metrics.relayLogError(fwdErr)
 	span.End(dbmodel.AttemptFailed, statusCode, logError)
 
-	// Channel 维度统计
-	op.StatsChannelUpdate(ra.channel.ID, dbmodel.StatsMetrics{
-		WaitTime:      span.Duration().Milliseconds(),
-		RequestFailed: 1,
-	})
-
-	// 熔断器：记录失败
-	balancer.RecordFailure(ra.channel.ID, ra.usedKey.ID, ra.iter.CircuitModel())
+	// A malformed request or a downstream cancellation says nothing about provider availability.
+	if isProviderFault(statusCode, fwdErr) {
+		balancer.RecordFailure(ra.channel.ID, ra.usedKey.ID, ra.iter.CircuitModel())
+	} else {
+		balancer.ReleaseProbe(ra.channel.ID, ra.usedKey.ID, ra.iter.CircuitModel())
+	}
 
 	written := ra.c.Writer.Written()
 	ra.tracef("attempt_result: channel=%s failed status=%d written=%t error=%s", ra.channel.Name, statusCode, written, logError)
@@ -487,7 +482,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 		ra.emitStreamFailureTrailer(ra.c.Request.Context(), fwdErr)
 		ra.collectResponse()
 	}
-	nonRetryable := ra.shouldStopCrossRouteRetry(fwdErr)
+	nonRetryable := ra.shouldStopCrossRouteRetry(fwdErr) || stopAtClientError(statusCode) || ra.c.Request.Context().Err() != nil
 	if ra.metrics.skipBodyCapture.Load() && !mediaRejectedBeforeProcessing(statusCode) {
 		nonRetryable = true
 	}
@@ -992,6 +987,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 		return upstreamHTTPError{
 			StatusCode:  response.StatusCode,
 			ContentType: response.Header.Get("Content-Type"),
+			RetryAfter:  response.Header.Get("Retry-After"),
 			Body:        body,
 		}
 	}
@@ -1115,7 +1111,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 			ra.tracef("stream_context_done: client_chunks=%d saw_any_event=%t terminal_seen=%t", ra.metrics.ClientChunkCount, sawAnyEvent, sawTerminalEvent)
 			log.Infof("client disconnected, stopping stream")
 			_ = response.Body.Close()
-			return nil
+			return ctx.Err()
 		case <-idleC:
 			ra.tracef("stream_timeout: idle after_write=%t saw_any_event=%t buffered_prelude=%d", ra.metrics.ClientChunkCount > 0, sawAnyEvent, len(pendingPrelude))
 			log.Warnf("upstream stream idle timeout after %s", formatRelayTimeout(relayStreamIdleTimeout))
@@ -1491,6 +1487,7 @@ func (ra *relayAttempt) handleResponse(ctx context.Context, response *http.Respo
 		return upstreamHTTPError{
 			StatusCode:  response.StatusCode,
 			ContentType: response.Header.Get("Content-Type"),
+			RetryAfter:  response.Header.Get("Retry-After"),
 			Body:        bodyBytes,
 		}
 	}

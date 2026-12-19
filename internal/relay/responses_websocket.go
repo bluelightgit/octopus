@@ -200,7 +200,7 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	if err := session.upstreamConn.WriteMessage(firstMessageType, forwardPayload); err != nil {
 		session.span.End(dbmodel.AttemptFailed, http.StatusSwitchingProtocols, err.Error())
 		balancer.RecordFailure(session.channel.ID, session.usedKey.ID, session.iter.CircuitModel())
-		op.StatsChannelUpdate(session.channel.ID, dbmodel.StatsMetrics{RequestFailed: 1})
+
 		session.usedKey.StatusCode = http.StatusSwitchingProtocols
 		session.usedKey.LastUseTimeStamp = time.Now().Unix()
 		op.ChannelKeyUpdate(session.usedKey, 0)
@@ -222,7 +222,7 @@ func HandleResponsesWebsocket(c *gin.Context) {
 		}
 		session.span.End(dbmodel.AttemptFailed, http.StatusSwitchingProtocols, metrics.relayLogError(err))
 		balancer.RecordFailure(session.channel.ID, session.usedKey.ID, session.iter.CircuitModel())
-		op.StatsChannelUpdate(session.channel.ID, dbmodel.StatsMetrics{RequestFailed: 1})
+
 		session.usedKey.StatusCode = http.StatusSwitchingProtocols
 		session.usedKey.LastUseTimeStamp = time.Now().Unix()
 		op.ChannelKeyUpdate(session.usedKey, 0)
@@ -233,7 +233,7 @@ func HandleResponsesWebsocket(c *gin.Context) {
 
 	session.span.End(dbmodel.AttemptSuccess, http.StatusSwitchingProtocols, "")
 	balancer.RecordSuccess(session.channel.ID, session.usedKey.ID, session.iter.CircuitModel())
-	op.StatsChannelUpdate(session.channel.ID, dbmodel.StatsMetrics{RequestSuccess: 1})
+
 	session.usedKey.StatusCode = http.StatusSwitchingProtocols
 	session.usedKey.LastUseTimeStamp = time.Now().Unix()
 	op.ChannelKeyUpdate(session.usedKey, 0)
@@ -449,7 +449,7 @@ func establishResponsesWebsocketSessionWithDialer(ctx context.Context, c *gin.Co
 			}
 			span.End(dbmodel.AttemptFailed, statusCode, message)
 			balancer.RecordFailure(channel.ID, usedKey.ID, iter.CircuitModel())
-			op.StatsChannelUpdate(channel.ID, dbmodel.StatsMetrics{RequestFailed: 1})
+
 			usedKey.StatusCode = statusCode
 			usedKey.LastUseTimeStamp = time.Now().Unix()
 			op.ChannelKeyUpdate(usedKey, 0)

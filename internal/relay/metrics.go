@@ -315,7 +315,25 @@ func (m *RelayMetrics) Save(ctx context.Context, success bool, err error, attemp
 	op.StatsHourlyUpdate(globalStats)
 	op.StatsDailyUpdate(context.Background(), globalStats)
 	op.StatsAPIKeyUpdate(m.APIKeyID, globalStats)
-	op.StatsChannelUpdate(channelID, globalStats)
+	// One logical request may involve several attempts. Charge usage only once.
+	for _, a := range attempts {
+		if a.ChannelID == 0 {
+			continue
+		}
+		sample := model.StatsMetrics{WaitTime: int64(a.Duration)}
+		switch a.Status {
+		case model.AttemptSuccess:
+			sample.RequestSuccess = 1
+		case model.AttemptFailed:
+			sample.RequestFailed = 1
+		default:
+			continue
+		}
+		op.StatsChannelUpdate(a.ChannelID, sample)
+	}
+	if channelID > 0 {
+		op.StatsChannelUpdate(channelID, model.StatsMetrics{InputToken: globalStats.InputToken, OutputToken: globalStats.OutputToken, InputCost: globalStats.InputCost, OutputCost: globalStats.OutputCost})
+	}
 
 	log.Infof("relay complete: model=%s, channel=%d(%s), success=%t, duration=%dms, input_token=%d, output_token=%d, input_cost=%f, output_cost=%f, total_cost=%f, attempts=%d",
 		m.RequestModel, channelID, channelName, success, duration.Milliseconds(),

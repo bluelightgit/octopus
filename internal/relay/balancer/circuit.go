@@ -175,3 +175,17 @@ func RecordFailure(channelID, keyID int, modelName string) {
 		// 但为安全起见仍更新失败时间
 	}
 }
+
+// ReleaseProbe prevents a rejected request from permanently occupying a half-open probe.
+func ReleaseProbe(channelID, keyID int, modelName string) {
+	v, ok := globalBreaker.Load(circuitKey(channelID, keyID, modelName))
+	if !ok {
+		return
+	}
+	e := v.(*circuitEntry)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.State == StateHalfOpen {
+		e.State = StateOpen
+	}
+}
