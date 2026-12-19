@@ -247,8 +247,12 @@ func TestResponsesWebsocketChecksMediaQuotaOnLaterFrames(t *testing.T) {
 		t.Fatalf("unexpected quota or media body handling: forwarded=%d log=%+v", frames.Load(), entry)
 	}
 	requests := readArchivedMessages(t, entry, "request")
-	if len(requests) != 3 || string(requests[0]) != text || string(requests[1]) != image {
-		t.Fatal("late media detection lost earlier Responses WebSocket messages")
+	if len(requests) != 1 || string(requests[0]) != image {
+		t.Fatal("media archive must only contain its own generation")
+	}
+	logs, err := op.RelayLogList(ctx, op.RelayLogFilter{}, 0, 1, 10)
+	if err != nil || len(logs) != 2 || logs[1].RequestContent != text || logs[1].MediaBodySummary {
+		t.Fatal("first text turn should be recorded separately")
 	}
 }
 

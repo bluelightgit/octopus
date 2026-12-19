@@ -1378,6 +1378,11 @@ fallback:
 		return
 	}
 
+	ra.metrics.ActualModel = ra.internalRequest.Model
+	ra.metrics.readResponsesUsage([]byte(data))
+}
+
+func (m *RelayMetrics) readResponsesUsage(data []byte) {
 	var raw struct {
 		Response struct {
 			Usage *struct {
@@ -1393,7 +1398,7 @@ fallback:
 			} `json:"usage"`
 		} `json:"response"`
 	}
-	if err := json.Unmarshal([]byte(data), &raw); err != nil || raw.Response.Usage == nil {
+	if err := json.Unmarshal(data, &raw); err != nil || raw.Response.Usage == nil {
 		return
 	}
 	usage := &model.Usage{
@@ -1403,7 +1408,7 @@ fallback:
 	}
 	usage.PromptTokensDetails = &model.PromptTokensDetails{CachedTokens: raw.Response.Usage.InputTokensDetails.CachedTokens}
 	usage.CompletionTokensDetails = &model.CompletionTokensDetails{ReasoningTokens: raw.Response.Usage.OutputTokensDetails.ReasoningTokens}
-	ra.metrics.SetInternalResponse(&model.InternalLLMResponse{Usage: usage}, ra.internalRequest.Model)
+	m.SetInternalResponse(&model.InternalLLMResponse{Usage: usage}, m.ActualModel)
 }
 
 func formatSSEDataString(data string) []byte {

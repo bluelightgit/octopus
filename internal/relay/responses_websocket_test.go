@@ -69,6 +69,57 @@ func createResponsesWebsocketGroup(t *testing.T, ctx context.Context, requestMod
 	return group
 }
 
+func TestResponsesSocketSettlesUsageBeforeClose(t *testing.T) {
+	ctx := setupRelayTestEnv(t)
+	key := createRelayTestAPIKey(t, ctx)
+	if err := op.LLMCreate(dbmodel.LLMInfo{Name: "ws-billed", LLMPrice: dbmodel.LLMPrice{Input: 10, Output: 20}}, ctx); err != nil {
+		t.Fatal(err)
+	}
+	upgrader := websocket.Upgrader{}
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer ws.Close()
+		for i := 0; i < 3; i++ {
+			if _, _, err = ws.ReadMessage(); err != nil {
+				return
+			}
+			ev := "completed"
+			if i == 2 {
+				ev = "failed"
+			}
+			_ = ws.WriteJSON(map[string]any{"type": "response." + ev, "response": map[string]any{"id": fmt.Sprint("resp_", i), "usage": map[string]int{"input_tokens": 1000, "output_tokens": 100}}})
+		}
+	}))
+	defer mock.Close()
+	ch := createRelayTestChannel(t, ctx, "bill", outbound.OutboundTypeOpenAIResponse, mock.URL)
+	group := createResponsesWebsocketGroup(t, ctx, "alias", true)
+	if err := op.GroupItemAdd(&dbmodel.GroupItem{GroupID: group.ID, ChannelID: ch.ID, ModelName: "ws-billed"}, ctx); err != nil {
+		t.Fatal(err)
+	}
+	gw := newResponsesWebsocketTestServer(key.ID, "alias")
+	defer gw.Close()
+	conn, _, err := websocket.DefaultDialer.Dial(websocketURLFromHTTP(gw.URL), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(4 * time.Second))
+	for i := 1; i <= 3; i++ {
+		if err := conn.WriteJSON(map[string]string{"type": "response.create", "model": "alias", "input": "hi"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := conn.ReadMessage(); err != nil {
+			t.Fatal(err)
+		}
+		stats := op.StatsAPIKeyGet(key.ID)
+		if stats.InputToken != int64(i*1000) || stats.OutputToken != int64(i*100) || i == 2 && stats.TotalCost() != 0.024 || i == 3 && stats.RequestFailed != 1 {
+			t.Fatalf("turn %d: %+v", i, stats)
+		}
+	}
+}
 func TestHandleResponsesWebsocket_ProxiesFramesToSameProtocolChannel(t *testing.T) {
 	ctx := setupRelayTestEnv(t)
 	apiKey := createRelayTestAPIKey(t, ctx)
@@ -401,6 +452,12 @@ func testResponsesWebsocketUnexpectedClose(t *testing.T, priorCompleted bool) {
 	}
 
 	logItem := waitForLatestRelayLog(t, ctx)
+	if priorCompleted {
+		for deadline := time.Now().Add(time.Second); logItem.Error == "" && time.Now().Before(deadline); {
+			time.Sleep(10 * time.Millisecond)
+			logItem = waitForLatestRelayLog(t, ctx)
+		}
+	}
 	if !strings.Contains(logItem.Error, "before terminal event") {
 		t.Fatalf("expected relay log error about upstream close before terminal, got %q", logItem.Error)
 	}

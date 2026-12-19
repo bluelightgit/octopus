@@ -35,6 +35,8 @@ var (
 
 // RelayMetrics 负责最终的日志收集与持久化
 type RelayMetrics struct {
+	Protocol, Outcome, ResponseID string
+
 	APIKeyID       int
 	RequestModel   string
 	StartTime      time.Time
@@ -387,6 +389,39 @@ func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, dur
 		relayLog.RequestAPIKeyName = apiKey.Name
 	}
 
+	relayLog.Outcome = m.Outcome
+	if relayLog.Outcome == "" {
+		relayLog.Outcome = "completed"
+		if !success {
+			relayLog.Outcome = "failed"
+		}
+		if errors.Is(err, context.Canceled) {
+			relayLog.Outcome = "client_disconnected"
+		}
+	}
+	relayLog.Protocol = m.Protocol
+	if relayLog.Protocol == "" {
+		relayLog.Protocol = "http"
+		if isStreamRequest {
+			relayLog.Protocol = "sse"
+		}
+		if m.mediaRequest.Transport == "websocket" {
+			relayLog.Protocol = "websocket"
+		}
+	}
+	relayLog.ResponseID = m.ResponseID
+	if m.InternalResponse != nil && m.InternalResponse.Usage != nil {
+		u := m.InternalResponse.Usage
+		relayLog.UsageKnown = true
+		if u.PromptTokensDetails != nil {
+			relayLog.CachedTokens = u.PromptTokensDetails.CachedTokens
+		}
+		if u.CompletionTokensDetails != nil {
+			relayLog.ReasoningTokens = u.CompletionTokensDetails.ReasoningTokens
+		}
+	} else if m.mediaResponse.Usage != nil {
+		relayLog.UsageKnown = true
+	}
 	// 首字时间
 	if !m.FirstTokenTime.IsZero() {
 		relayLog.Ftut = int(m.FirstTokenTime.Sub(m.StartTime).Milliseconds())

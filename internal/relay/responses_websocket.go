@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/bluelightgit/octopus/internal/helper"
@@ -40,7 +39,7 @@ type responsesWebsocketSession struct {
 	maxLifetime        time.Duration
 	responsesStateful  *responsesStatefulRequestContext
 	prepareClientFrame func(int, []byte) ([]byte, error)
-	pending            atomic.Int64
+	turns              *wsTurns
 	iter               *balancer.Iterator
 	span               *balancer.AttemptSpan
 }
@@ -174,30 +173,54 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	}
 	defer session.upstreamConn.Close()
 	metrics.ActualModel = session.upstreamModel
-	session.prepareClientFrame = func(messageType int, payload []byte) ([]byte, error) {
-		archiveMediaMessage(metrics.mediaRequestArchive, messageType, payload)
-		metrics.mediaRequest.Frames++
-		metrics.mediaRequest.ContentBytes += int64(len(payload))
-		if messageType != websocket.TextMessage || detectResponsesWebsocketEventType(payload) != "response.create" {
+	turns := &wsTurns{session: session, ctx: context.WithoutCancel(requestContext), initial: metrics}
+	session.turns = turns
+	session.prepareClientFrame = func(kind int, payload []byte) ([]byte, error) {
+		if kind != websocket.TextMessage || detectResponsesWebsocketEventType(payload) != "response.create" {
 			return payload, nil
 		}
-		if responsesRequestUsesImageTool(payload) {
-			if err := validateMedia(); err != nil {
-				return nil, err
-			}
-			metrics.summarizeMediaLLMRequest(&transformerModel.InternalLLMRequest{
-				RawAPIFormat: transformerModel.APIFormatOpenAIResponse,
-				RawRequest:   payload,
-			})
+		body, name, err := extractResponsesCreateBody(payload)
+		if err != nil {
+			return nil, err
 		}
-		session.pending.Add(1)
-		return rewriteResponsesWebsocketCreatePayload(payload, session.upstreamModel), nil
+		if name != requestModel {
+			return nil, errors.New("model changed, open another connection")
+		}
+		key, err := op.APIKeyGet(apiKeyID, requestContext)
+		if err != nil || !key.Enabled || key.ExpireAt > 0 && key.ExpireAt < time.Now().Unix() || key.SupportedModels != "" && !containsTrimmedString(strings.Split(key.SupportedModels, ","), name) || key.MaxCost > 0 && op.StatsAPIKeyGet(apiKeyID).TotalCost() >= key.MaxCost {
+			return nil, errors.New("key unavailable or quota reached")
+		}
+		media := responsesRequestUsesImageTool(payload)
+		if media {
+			limit := mediaLimit
+			if key.MediaDailyLimit != nil {
+				limit = *key.MediaDailyLimit
+			}
+			if code, msg := mediaRequestQuotaError(requestContext, apiKeyID, limit, key.MaxCost); code != 0 {
+				return nil, errors.New(msg)
+			}
+		}
+		stream := true
+		req := &transformerModel.InternalLLMRequest{Model: name, Stream: &stream, RawAPIFormat: transformerModel.APIFormatOpenAIResponse, RawRequest: body, RawOnly: true}
+		m := newRelayMetrics(apiKeyID, name, req, media)
+		m.ClientIP = metrics.ClientIP
+		m.SessionTraceID = metrics.SessionTraceID
+		m.setMediaRequest(c.Request, "websocket")
+		m.archiveMediaWebSocket()
+		if media {
+			m.summarizeMediaLLMRequest(req)
+		}
+		archiveMediaMessage(m.mediaRequestArchive, kind, payload)
+		m.SetClientRequestBody(payload)
+		m.mediaRequest.Frames = 1
+		m.mediaRequest.ContentBytes = int64(len(payload))
+		turns.add(payload, m)
+		return session.createPayload(payload), nil
 	}
-
 	metrics.RecordExecutionTrace(fmt.Sprintf("ws_connected: channel=%s upstream_model=%s base_url=%s key_id=%d lifetime=%s", session.channel.Name, session.upstreamModel, normalizeAffinityBaseURL(session.selectedBaseURL), session.usedKey.ID, formatRelayTimeout(session.maxLifetime)))
 
-	forwardPayload := rewriteResponsesWebsocketCreatePayload(firstPayload, session.upstreamModel)
-	if err := session.upstreamConn.WriteMessage(firstMessageType, forwardPayload); err != nil {
+	forwardPayload := session.createPayload(firstPayload)
+	if err := writeResponsesWebsocketMessage(session.upstreamConn, firstMessageType, forwardPayload); err != nil {
 		session.span.End(dbmodel.AttemptFailed, http.StatusSwitchingProtocols, err.Error())
 		balancer.RecordFailure(session.channel.ID, session.usedKey.ID, session.iter.CircuitModel())
 
@@ -211,43 +234,9 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	}
 	metrics.RecordExecutionTrace("ws_forwarded_first_frame: type=response.create")
 
-	err = proxyResponsesWebsocket(clientConn, session, metrics)
-	if err != nil {
-		var rejection websocketClientFrameRejection
-		if errors.As(err, &rejection) {
-			session.span.End(dbmodel.AttemptSuccess, http.StatusSwitchingProtocols, "")
-			metrics.RecordExecutionTrace("ws_reject: media_quota")
-			metrics.Save(c.Request.Context(), false, err, session.iter.Attempts())
-			return
-		}
-		session.span.End(dbmodel.AttemptFailed, http.StatusSwitchingProtocols, metrics.relayLogError(err))
-		balancer.RecordFailure(session.channel.ID, session.usedKey.ID, session.iter.CircuitModel())
+	turns.add(firstPayload, metrics)
+	_ = proxyResponsesWebsocket(clientConn, session, metrics)
 
-		session.usedKey.StatusCode = http.StatusSwitchingProtocols
-		session.usedKey.LastUseTimeStamp = time.Now().Unix()
-		op.ChannelKeyUpdate(session.usedKey, 0)
-		metrics.RecordExecutionTrace(fmt.Sprintf("ws_proxy_failed: %s", metrics.relayLogError(err)))
-		metrics.Save(c.Request.Context(), false, err, session.iter.Attempts())
-		return
-	}
-
-	session.span.End(dbmodel.AttemptSuccess, http.StatusSwitchingProtocols, "")
-	balancer.RecordSuccess(session.channel.ID, session.usedKey.ID, session.iter.CircuitModel())
-
-	session.usedKey.StatusCode = http.StatusSwitchingProtocols
-	session.usedKey.LastUseTimeStamp = time.Now().Unix()
-	op.ChannelKeyUpdate(session.usedKey, 0)
-	if session.responsesStateful != nil {
-		lookupKeys := session.responsesStateful.AllLookupKeys()
-		if len(lookupKeys) > 0 {
-			rememberResponsesAffinityRoute(apiKeyID, session.responsesStateful.LookupKeys, session.route())
-			metrics.RecordExecutionTrace(fmt.Sprintf("ws_stateful_bound: lookup_keys=%d channel=%d key_id=%d base_url=%s", len(lookupKeys), session.channel.ID, session.usedKey.ID, normalizeAffinityBaseURL(session.selectedBaseURL)))
-		}
-	}
-	if metrics.TerminalSeen {
-		metrics.RecordExecutionTrace("ws_proxy_complete: graceful_close")
-	}
-	metrics.Save(c.Request.Context(), true, nil, session.iter.Attempts())
 }
 
 func readResponsesWebsocketCreateFrame(conn *websocket.Conn) (int, []byte, *transformerModel.InternalLLMRequest, error) {
@@ -496,51 +485,18 @@ func proxyResponsesWebsocket(clientConn *websocket.Conn, session *responsesWebso
 	if clientConn == nil || session == nil || session.upstreamConn == nil {
 		return fmt.Errorf("websocket connection is nil")
 	}
-	// The first create has already been forwarded. Subsequent creates and
-	// terminal events arrive on different goroutines, sometimes overlapping.
-	session.pending.Store(1)
+	if session.turns == nil {
+		session.turns = &wsTurns{session: session, initial: metrics, ctx: context.Background()}
+		session.turns.add(nil, metrics)
+	}
+	turns := session.turns
 	if session.responsesStateful != nil {
 		route := session.route()
 		session.responsesStateful.liveRoute = &route
 	}
-	beforeDelivery := func(messageType int, payload []byte) {
-		// Publish only upstream-observed keys before a client can reuse them,
-		// even if the connection later fails or the next write loses the race.
-		if messageType == websocket.TextMessage && session.responsesStateful != nil && metrics != nil {
-			observeResponsesAffinityFromPayload(session.groupID, metrics.RequestModel, session.responsesStateful, payload)
-		}
-	}
-	result := proxyWebsocketFrames(context.Background(), clientConn, session.upstreamConn, session.maxLifetime, session.prepareClientFrame, beforeDelivery, func(messageType int, payload []byte) {
-		if metrics == nil {
-			return
-		}
-		archiveMediaMessage(metrics.mediaResponseArchive, messageType, payload)
-		if messageType == websocket.TextMessage {
-			eventType := detectResponsesWebsocketEventType(payload)
-			if strings.HasPrefix(eventType, "response.image_generation_call.") {
-				metrics.skipBodyCapture.Store(true)
-			}
-			if metrics.skipBodyCapture.Load() {
-				metrics.observeMediaJSON(payload)
-			}
-			metrics.RecordUpstreamEventType(eventType)
-			if isResponsesWebsocketTerminalEvent(eventType) {
-				session.pending.Add(-1)
-			}
-		}
-		now := time.Now()
-		metrics.RecordUpstreamEvent(now)
-		metrics.RecordClientChunk(now, payload)
-		metrics.SetFirstTokenTime(now)
-	})
-	if metrics != nil {
-		pending := session.pending.Load()
-		metrics.TerminalSeen = pending == 0
-		if pending > 0 {
-			metrics.RecordExecutionTrace(fmt.Sprintf("ws_incomplete: pending=%d source=%s lifetime_reached=%t", pending, result.source, result.lifetimeReached))
-		}
-	}
-	return evaluateResponsesWebsocketProxyResult(result.source, result.err, metrics, result.lifetimeReached)
+	result := proxyWebsocketFrames(context.Background(), clientConn, session.upstreamConn, session.maxLifetime, session.prepareClientFrame, turns.observe, nil)
+	return turns.close(result)
+
 }
 
 type websocketProxyResult struct {
