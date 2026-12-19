@@ -1,0 +1,64 @@
+package relay
+
+import (
+	"github.com/bluelightgit/octopus/internal/op"
+	"github.com/bluelightgit/octopus/internal/transformer/outbound"
+	"github.com/gin-gonic/gin"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestResponseOperationsIsolationAndCursor(t *testing.T) {
+	ctx := setupRelayTestEnv(t)
+	key := createRelayTestAPIKey(t, ctx)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer upstream-key" {
+			t.Error("wrong route")
+		}
+		if strings.HasSuffix(r.URL.Path, "/compact") || strings.HasSuffix(r.URL.Path, "/input_tokens") {
+			b, _ := io.ReadAll(r.Body)
+			if !strings.Contains(string(b), "origin") {
+				t.Error("model not mapped")
+			}
+		}
+		if r.URL.Query().Get("stream") == "true" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, "data: "+r.URL.Query().Get("starting_after")+"\n\n")
+			return
+		}
+		io.WriteString(w, r.URL.Path)
+	}))
+	defer srv.Close()
+	ch := createRelayTestChannel(t, ctx, "op", outbound.OutboundTypeOpenAIResponse, srv.URL+"/v1")
+	createRelayTestGroupItem(t, ctx, "alias", ch.ID, "origin")
+	group, _ := op.GroupGetEnabledMap("alias", ctx)
+	m := NewRelayMetrics(key.ID, "alias", nil)
+	m.bindResponse(group.ID, affinityRoute{ChannelID: ch.ID, ChannelKeyID: ch.Keys[0].ID, BaseURL: ch.GetBaseUrl()}, "origin", "resp_1")
+	engine := gin.New()
+	owner := key.ID
+	engine.Use(func(c *gin.Context) { c.Set("api_key_id", owner) })
+	for _, r := range []struct{ method, path string }{{"GET", "/:response_id"}, {"POST", "/compact"}, {"POST", "/input_tokens"}, {"POST", "/:response_id/cancel"}, {"GET", "/:response_id/input_items"}, {"DELETE", "/:response_id"}} {
+		engine.Handle(r.method, "/v1/responses"+r.path, HandleResponseOperation)
+	}
+	call := func(method, path string, code int, expect string) {
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, httptest.NewRequest(method, "/v1/responses"+path, strings.NewReader(`{"model":"alias","input":"hi"}`)))
+		if w.Code != code || !strings.Contains(w.Body.String(), expect) {
+			t.Fatalf("operation %s: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+	owner++
+	call("GET", "/resp_1", 404, "")
+	owner--
+	call("GET", "/resp_1?stream=true&starting_after=42", 200, "data: 42")
+	call("POST", "/compact", 200, "/compact")
+	call("POST", "/input_tokens", 200, "/input_tokens")
+	call("GET", "/resp_1/input_items", 200, "/resp_1/input_items")
+	call("POST", "/resp_1/cancel", 200, "/resp_1/cancel")
+	call("DELETE", "/resp_1", 200, "/resp_1")
+	call("GET", "/resp_1", 404, "")
+
+}

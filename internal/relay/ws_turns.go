@@ -90,7 +90,11 @@ func (t *wsTurns) observe(kind int, p []byte) {
 			continue
 		}
 		if id != "" {
-			m.ResponseID = id
+			if t.session.channel != nil {
+				m.bindResponse(t.session.groupID, t.session.route(), t.session.upstreamModel, id)
+			} else {
+				m.ResponseID = id
+			}
 		}
 		now := time.Now()
 		if t.session.responsesStateful != nil {

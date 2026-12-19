@@ -11,6 +11,14 @@ import (
 )
 
 func init() {
+	ops := router.NewGroupRouter("/v1/responses").Use(middleware.APIKeyAuth())
+	ops.AddRoute(router.NewRoute("/compact", "POST").Handle(relay.HandleResponseOperation))
+	ops.AddRoute(router.NewRoute("/input_tokens", "POST").Handle(relay.HandleResponseOperation))
+	ops.AddRoute(router.NewRoute("/:response_id", "GET").Handle(relay.HandleResponseOperation))
+	ops.AddRoute(router.NewRoute("/:response_id", "DELETE").Handle(relay.HandleResponseOperation))
+	ops.AddRoute(router.NewRoute("/:response_id/input_items", "GET").Handle(relay.HandleResponseOperation))
+	ops.AddRoute(router.NewRoute("/:response_id/cancel", "POST").Handle(relay.HandleResponseOperation))
+
 	router.NewGroupRouter("/v1").
 		Use(middleware.APIKeyAuth()).
 		Use(middleware.RequireJSON()).

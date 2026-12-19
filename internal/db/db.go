@@ -92,6 +92,7 @@ func InitDB(dbType, dsn string, debug bool) error {
 		&model.StatsChannel{},
 		&model.StatsAPIKey{},
 		&model.RelayLog{},
+		&model.ResponseBinding{},
 		&migrate.MigrationRecord{},
 	); err != nil {
 		return err

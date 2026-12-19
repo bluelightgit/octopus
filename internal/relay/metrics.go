@@ -297,6 +297,9 @@ func (m *RelayMetrics) SetInternalResponse(resp *transformerModel.InternalLLMRes
 }
 
 func (m *RelayMetrics) Save(ctx context.Context, success bool, err error, attempts []model.ChannelAttempt) {
+	if m.ResponseID != "" && m.InternalResponse != nil && m.InternalResponse.Usage != nil && m.Protocol != "http" {
+		claimUsage(m.APIKeyID, m.ResponseID)
+	}
 	duration := time.Since(m.StartTime)
 
 	globalStats := model.StatsMetrics{

@@ -1484,6 +1484,21 @@ func formatSSEEventString(eventType string, data string) []byte {
 }
 
 func (ra *relayAttempt) observeResponsesAffinityPayload(payload []byte) {
+	if ra != nil && ra.metrics != nil && ra.channel != nil && ra.channel.Type == outbound.OutboundTypeOpenAIResponse && ra.internalRequest.RawAPIFormat == model.APIFormatOpenAIResponse && ra.metrics.ResponseID == "" && ra.iter != nil {
+		var obj struct {
+			ID       string
+			Response struct{ ID string }
+		}
+		if json.Unmarshal(payload, &obj) == nil {
+			id := obj.Response.ID
+			if id == "" {
+				id = obj.ID
+			}
+			if id != "" {
+				ra.metrics.bindResponse(ra.groupID, affinityRoute{ChannelID: ra.channel.ID, ChannelKeyID: ra.usedKey.ID, ChannelGrantID: ra.iter.Item().ChannelGrantID, BaseURL: ra.selectedBaseURL}, ra.internalRequest.Model, id)
+			}
+		}
+	}
 	if ra == nil || ra.responsesStateful == nil || len(payload) == 0 {
 		return
 	}
