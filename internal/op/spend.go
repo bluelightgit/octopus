@@ -177,6 +177,16 @@ func spendReportLocked(ctx context.Context, p SpendPolicy, now time.Time) (Spend
 		report.Channels[hold.channel] = row
 		report.Global.Pending += hold.usd
 	}
+	var queued []model.ResponseBinding
+	if err := db.GetDB().WithContext(ctx).Model(&model.ResponseBinding{}).Select("channel_id, SUM(reserved_usd) AS reserved_usd").Where("reserved_usd > 0 AND expires_at > ?", now.Unix()).Group("channel_id").Scan(&queued).Error; err != nil {
+		return report, err
+	}
+	for _, pending := range queued {
+		row := report.Channels[pending.ChannelID]
+		row.Pending += float64(pending.ReservedUSD)
+		report.Global.Pending += float64(pending.ReservedUSD)
+		report.Channels[pending.ChannelID] = row
+	}
 	if book.uncertain {
 		report.Alerts = append(report.Alerts, "ledger_error")
 	}
@@ -230,9 +240,13 @@ func ReserveSpend(ctx context.Context, keyID, channel int, estimate float64, pri
 			return nil, errors.New("pricing required for this route")
 		}
 	}
-	amount := max(estimate, p.Minimum)
-	if amount <= 0 || math.IsNaN(amount) {
-		amount = 0.01
+	minimum := p.Minimum
+	if minimum == 0 {
+		minimum = .01
+	}
+	amount := max(estimate, minimum)
+	if math.IsInf(amount, 0) || math.IsNaN(amount) {
+		return nil, errors.New("invalid spend estimate")
 	}
 	if p.Enforce {
 		if book.uncertain {
@@ -258,6 +272,9 @@ func ReserveSpend(ctx context.Context, keyID, channel int, estimate float64, pri
 			}
 			if k.MaxCost > 0 || k.DailyBudget > 0 || k.MonthlyBudget > 0 {
 				key := SpendTotals{}
+				if err := db.GetDB().WithContext(ctx).Model(&model.ResponseBinding{}).Select("COALESCE(SUM(reserved_usd),0)").Where("owner=? AND reserved_usd > 0 AND expires_at > ?", keyID, now.Unix()).Scan(&key.Pending).Error; err != nil {
+					return nil, errors.New("pending spend unavailable")
+				}
 				for h := range book.active {
 					if h.key == keyID {
 						key.Pending += h.usd
@@ -279,10 +296,34 @@ func ReserveSpend(ctx context.Context, keyID, channel int, estimate float64, pri
 }
 
 func (r *Reservation) Settle(id, channel, tokens int, amount float64) error {
-	return settleSpend(r, id, channel, tokens, amount)
+	return settleSpend(r, id, channel, tokens, amount, "")
 }
 
-func settleSpend(r *Reservation, id, channel, tokens int, amount float64) error {
+// Preserve a queued Responses reservation until the first terminal usage
+// event, deletion or binding expiry, even across a service restart.
+func (r *Reservation) Park(digest string) error {
+	if r == nil || digest == "" {
+		return nil
+	}
+	book.Lock()
+	defer book.Unlock()
+	if _, ok := book.active[r]; !ok {
+		return nil
+	}
+	result := db.GetDB().Model(&model.ResponseBinding{}).Where("owner=? AND digest=? AND billed=?", r.key, digest, false).Update("reserved_usd", r.usd)
+	if result.Error != nil {
+		book.uncertain = true
+		return result.Error
+	}
+	delete(book.active, r)
+	return nil
+}
+
+func (r *Reservation) SettleResponse(id, channel, tokens int, amount float64, digest string) error {
+	return settleSpend(r, id, channel, tokens, amount, digest)
+}
+
+func settleSpend(r *Reservation, id, channel, tokens int, amount float64, digest string) error {
 	book.Lock()
 	defer book.Unlock()
 	if r != nil {
@@ -298,10 +339,18 @@ func settleSpend(r *Reservation, id, channel, tokens int, amount float64) error 
 		getWindow(id, now).tokens += max(tokens, 0)
 		windows.Unlock()
 	}
-	if amount <= 0 || db.GetDB() == nil {
+	if (amount <= 0 && digest == "") || db.GetDB() == nil {
 		return nil
 	}
 	err := db.GetDB().Transaction(func(tx *gorm.DB) error {
+		if digest != "" {
+			if err := tx.Model(&model.ResponseBinding{}).Where("owner=? AND digest=? AND reserved_usd>0", id, digest).Update("reserved_usd", 0).Error; err != nil {
+				return err
+			}
+		}
+		if amount <= 0 {
+			return nil
+		}
 		if err := addKeySpend(tx, id, now, amount); err != nil {
 			return err
 		}

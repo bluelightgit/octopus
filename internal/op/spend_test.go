@@ -143,3 +143,39 @@ func TestSpendPolicyAndNewKeyDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestPostgresSpendLedger(t *testing.T) {
+	dsn := scopedPostgresMigrationDSN(t)
+	if err := db.InitDB("postgres", dsn, false); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := t.Context()
+	if err := settingRefreshCache(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer settingCache.Clear()
+	if err := db.GetDB().Create(&model.RelayLog{ID: 1, Time: time.Now().Unix(), ChannelId: 42, Cost: .25}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := InitSpend(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		r, err := ReserveSpend(ctx, 7, 42, .1, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = r.Settle(7, 42, 1, .125); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report, err := BudgetReport(ctx)
+	if err != nil || report.Global.Daily != .5 || report.Channels[42].Monthly != .5 {
+		t.Fatal(report, err)
+	}
+	day, month, err := PeriodSpend(ctx, 7, time.Now())
+	if err != nil || day != .25 || month != .25 {
+		t.Fatal(day, month, err)
+	}
+}

@@ -100,7 +100,7 @@ func SettleKey(id int, tokens int, amount float64) error {
 	if id <= 0 {
 		return nil
 	}
-	return settleSpend(nil, id, 0, tokens, amount)
+	return settleSpend(nil, id, 0, tokens, amount, "")
 }
 
 func addKeySpend(tx *gorm.DB, id int, now time.Time, amount float64) error {

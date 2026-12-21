@@ -45,13 +45,6 @@ func (m *RelayMetrics) archiveMediaWebSocket() {
 	m.mediaResponseArchive = newMediaArchive(enabled)
 }
 
-func (m *RelayMetrics) discardBodyCaptures() {
-	m.requestBodyCapture.Discard()
-	m.responseBodyCapture.Discard()
-	m.mediaRequestArchive.Discard()
-	m.mediaResponseArchive.Discard()
-}
-
 // The download preserves WebSocket message types, boundaries and exact payload
 // bytes. The relay forwards the same application messages independently.
 func archiveMediaMessage(archive *body.Capture, messageType int, payload []byte) {

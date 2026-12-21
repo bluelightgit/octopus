@@ -36,6 +36,7 @@ var (
 
 // RelayMetrics 负责最终的日志收集与持久化
 type RelayMetrics struct {
+	hold                          *op.Reservation
 	cacheReadCost, cacheWriteCost float64
 	bound, settled                bool
 	live                          *liveEntry
@@ -333,7 +334,7 @@ func (m *RelayMetrics) Save(ctx context.Context, success bool, err error, attemp
 	op.StatsHourlyUpdate(globalStats)
 	op.StatsDailyUpdate(context.Background(), globalStats)
 	op.StatsAPIKeyUpdate(m.APIKeyID, globalStats)
-	if e := op.SettleKey(m.APIKeyID, int(globalStats.InputToken+globalStats.OutputToken), globalStats.TotalCost()); e != nil {
+	if e := m.settleSpend(channelID, int(globalStats.InputToken+globalStats.OutputToken), globalStats.TotalCost()); e != nil {
 		log.Errorf("settle budget key=%d: %v", m.APIKeyID, e)
 	}
 	// One logical request may involve several attempts. Charge usage only once.
@@ -568,4 +569,13 @@ func (m *RelayMetrics) saveMediaSummary(relayLog *model.RelayLog, success bool, 
 	}
 	relayLog.MediaBodySummary = true
 	relayLog.RequestContent, relayLog.ResponseContent = string(request), string(response)
+}
+
+// Called on every exit path, including attempts rejected before settlement.
+func (m *RelayMetrics) releaseResources() {
+	m.hold.Release()
+	m.requestBodyCapture.Discard()
+	m.responseBodyCapture.Discard()
+	m.mediaRequestArchive.Discard()
+	m.mediaResponseArchive.Discard()
 }

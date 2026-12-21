@@ -102,9 +102,15 @@ func HandleProviderOperation(c *gin.Context) {
 	}
 	payload, _ := json.Marshal(raw)
 	m := NewRelayMetrics(owner, name, nil)
-	defer m.discardBodyCaptures()
+	defer m.releaseResources()
 	m.ClientIP = c.ClientIP()
 	m.ActualModel = rt.actual
+	if action == "generateContent" || action == "streamGenerateContent" {
+		if err := m.reserveSpend(ctx, rt.channel.ID, rt.actual, payload); err != nil {
+			resp.Error(c, http.StatusTooManyRequests, err.Error())
+			return
+		}
+	}
 	m.Protocol = "http"
 	if stream && c.Query("alt") == "sse" {
 		m.Protocol = "sse"

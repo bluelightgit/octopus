@@ -579,6 +579,7 @@ func TestEstablishResponsesWebsocketSession_DialerErrorFallsBack(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
 	c.Set("api_key_id", 1)
 	metrics := NewRelayMetrics(1, requestModel, nil)
+	t.Cleanup(metrics.releaseResources)
 
 	var dialerCalls int32
 	session, err := establishResponsesWebsocketSessionWithDialer(ctx, c, loadedGroup, requestModel, metrics, nil, func(channel *dbmodel.Channel) (*websocket.Dialer, error) {
@@ -706,6 +707,7 @@ func TestEstablishResponsesWebsocketSession_UsesPinnedResponsesStatefulRoute(t *
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
 	c.Set("api_key_id", 1001)
 	metrics := NewRelayMetrics(1001, requestModel, req)
+	t.Cleanup(metrics.releaseResources)
 
 	session, err := establishResponsesWebsocketSessionWithDialer(ctx, c, loadedGroup, requestModel, metrics, responsesStateful, func(channel *dbmodel.Channel) (*websocket.Dialer, error) {
 		return websocket.DefaultDialer, nil

@@ -131,6 +131,14 @@ func RunProbe(ctx context.Context, p Probe) (result ProbeResult, err error) {
 	defer stop()
 	start := time.Now()
 	defer func() { result.TotalMS = time.Since(start).Milliseconds() }()
+	// Synthetic generations have no billing identity or guaranteed usage.
+	// In strict mode only the non-generating connectivity check is available.
+	if p.Mode != "HEAD" {
+		policy, e := op.CurrentSpendPolicy()
+		if e != nil || policy.Paused || policy.Enforce {
+			return result, errors.New("generation probes unavailable during spend protection")
+		}
+	}
 	group, e := op.GroupGetEnabledMap(p.Group, ctx)
 	if e != nil {
 		return result, errors.New("unavailable group")

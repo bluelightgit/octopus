@@ -101,9 +101,7 @@ func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmo
 		resp.Error(c, http.StatusServiceUnavailable, "no available media channel")
 		return
 	}
-	if !reserveMediaRequest(c) {
-		return
-	}
+	mediaReserved := false
 	metrics := newRelayMetrics(apiKeyID, body.model, nil, true)
 	metrics.ClientIP = c.ClientIP()
 	c.Request = c.Request.WithContext(ctx)
@@ -111,16 +109,32 @@ func forwardOpenAIMedia(c *gin.Context, endpoint openAIMediaEndpoint, group dbmo
 	ctx = c.Request.Context()
 	metrics.setMediaRequest(c.Request, "http")
 	metrics.archiveMediaHTTP(c, archive, captureMedia)
-	defer metrics.discardBodyCaptures()
+	defer metrics.releaseResources()
 	body.summarize(&metrics.mediaRequest)
 	metrics.RecordExecutionTrace(fmt.Sprintf("media_request: endpoint=%s content_length=%d", endpoint.path, c.Request.ContentLength))
 	var lastErr error
 	var lastRejection *http.Response
 	var rejectionBody []byte
-	defer func() { metrics.Save(c.Request.Context(), lastErr == nil, lastErr, iter.Attempts()) }()
+	defer func() {
+		if mediaReserved {
+			metrics.Save(c.Request.Context(), lastErr == nil, lastErr, iter.Attempts())
+		}
+	}()
 
 	for ok {
 		metrics.ActualModel = iter.Item().ModelName
+		if err := metrics.reserveSpend(ctx, candidate.channel.ID, metrics.ActualModel, nil); err != nil {
+			lastErr = err
+			resp.Error(c, http.StatusTooManyRequests, err.Error())
+			return
+		}
+		if !mediaReserved {
+			if !reserveMediaRequest(c) {
+				lastErr = errors.New("media quota exceeded")
+				return
+			}
+			mediaReserved = true
+		}
 		metrics.routeLive(candidate.channel.ID, candidate.channel.Name, metrics.ActualModel)
 		metrics.mediaResponse = mediaLogResponse{}
 		span := iter.StartAttempt(candidate.channel.ID, candidate.key.ID, candidate.channel.Name)

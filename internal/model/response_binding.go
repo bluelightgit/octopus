@@ -13,4 +13,5 @@ type ResponseBinding struct {
 	EndpointDigest string
 	ExpiresAt      int64 `gorm:"index"`
 	Billed         bool
+	ReservedUSD    StatsCost `gorm:"column:reserved_usd;not null;default:0"`
 }

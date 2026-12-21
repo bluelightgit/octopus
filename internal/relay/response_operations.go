@@ -177,7 +177,15 @@ func HandleResponseOperation(c *gin.Context) {
 	m.ClientIP = c.ClientIP()
 	m.Protocol = protocol
 	m.ResponseID = id
-	defer m.discardBodyCaptures()
+	defer m.releaseResources()
+	// Retrieval, resumption, token counting and cancellation must remain
+	// available when new paid work is paused or a cap has been reached.
+	if id == "" && !strings.HasSuffix(suffix, "/input_tokens") {
+		if err := m.reserveSpend(ctx, rt.channel.ID, rt.actual, payload); err != nil {
+			resp.Error(c, http.StatusTooManyRequests, err.Error())
+			return
+		}
+	}
 	defer track(c, m, protocol)()
 	m.routeLive(rt.channel.ID, rt.channel.Name, rt.actual)
 	ctx, cancel := context.WithCancel(c.Request.Context())
@@ -234,6 +242,12 @@ func HandleResponseOperation(c *gin.Context) {
 		}
 		m.Protocol = protocol
 		m.readResponsesUsage(event)
+		if id != "" && (m.InternalResponse == nil || m.InternalResponse.Usage == nil) &&
+			(meta.Response.Status == "cancelled" || meta.Response.Status == "failed" || meta.Response.Status == "completed" || meta.Response.Status == "incomplete") {
+			if err := db.GetDB().Model(&model.ResponseBinding{}).Where("owner=? AND digest=? AND reserved_usd>0", owner, hashAffinityString(id)).Update("reserved_usd", 0).Error; err != nil {
+				m.RecordExecutionTrace("release_background_reservation_failed")
+			}
+		}
 		if m.InternalResponse != nil {
 			recorded = true
 			if id != "" {

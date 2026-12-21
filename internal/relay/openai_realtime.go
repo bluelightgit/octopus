@@ -62,9 +62,7 @@ func forwardOpenAIRealtime(c *gin.Context, group dbmodel.Group, requestModel str
 		resp.Error(c, http.StatusServiceUnavailable, "no available Realtime channel")
 		return
 	}
-	if !reserveMediaRequest(c) {
-		return
-	}
+	mediaReserved := false
 	endRelayActivity := activity.BeginRelayRequest()
 	defer endRelayActivity()
 	metrics := newRelayMetrics(apiKeyID, requestModel, nil, true)
@@ -73,18 +71,34 @@ func forwardOpenAIRealtime(c *gin.Context, group dbmodel.Group, requestModel str
 	ctx = c.Request.Context()
 	metrics.setMediaRequest(c.Request, "websocket")
 	metrics.archiveMediaWebSocket()
-	defer metrics.discardBodyCaptures()
+	defer metrics.releaseResources()
 	if intent := mediaIdentifier(c.Query("intent")); intent != "" {
 		metrics.mediaRequest.Parameters = map[string]any{"intent": intent}
 	}
 	metrics.RecordExecutionTrace("media_request: endpoint=realtime transport=websocket")
 	var resultErr error
-	defer func() { metrics.Save(context.WithoutCancel(ctx), resultErr == nil, resultErr, iter.Attempts()) }()
+	defer func() {
+		if mediaReserved {
+			metrics.Save(context.WithoutCancel(ctx), resultErr == nil, resultErr, iter.Attempts())
+		}
+	}()
 
 	status := http.StatusBadGateway
 	var retryAfter string
 	for ok && ctx.Err() == nil {
 		metrics.ActualModel = iter.Item().ModelName
+		if err := metrics.reserveSpend(ctx, candidate.channel.ID, metrics.ActualModel, nil); err != nil {
+			resultErr = err
+			resp.Error(c, http.StatusTooManyRequests, err.Error())
+			return
+		}
+		if !mediaReserved {
+			if !reserveMediaRequest(c) {
+				resultErr = errors.New("media quota exceeded")
+				return
+			}
+			mediaReserved = true
+		}
 		metrics.routeLive(candidate.channel.ID, candidate.channel.Name, metrics.ActualModel)
 		metrics.mediaResponse = mediaLogResponse{}
 		span := iter.StartAttempt(candidate.channel.ID, candidate.key.ID, candidate.channel.Name)

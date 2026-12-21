@@ -129,6 +129,19 @@ func TestQueuedPostThenResumeAndPollOnce(t *testing.T) {
 		if w.Code != 200 || !strings.Contains(w.Body.String(), a.expect) {
 			t.Fatal(a, w.Code, w.Body.String())
 		}
+		report, err := op.BudgetReport(ctx)
+		if err != nil || (report.Global.Pending > 0) != (a.verb == "POST") {
+			t.Fatalf("reservation after %s: %v, %v", a.verb, report.Global, err)
+		}
+		if a.verb == "POST" {
+			if err := op.SetSpendPolicy(op.SpendPolicy{Enforce: true, Global: op.BudgetCap{Daily: report.Global.Pending}}); err != nil {
+				t.Fatal(err)
+			}
+			if hold, err := op.ReserveSpend(ctx, k.ID, ch.ID, .01, true); err == nil {
+				hold.Release()
+				t.Fatal("queued reservation did not block a new generation")
+			}
+		}
 	}
 	if st := op.StatsAPIKeyGet(k.ID); st.InputToken != 21 || st.OutputToken != 6 {
 		t.Fatal(st)

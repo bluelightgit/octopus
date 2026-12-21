@@ -90,7 +90,7 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	metrics.ClientIP = c.ClientIP()
 	metrics.setMediaRequest(c.Request, "websocket")
 	metrics.archiveMediaWebSocket()
-	defer metrics.discardBodyCaptures()
+	defer metrics.releaseResources()
 	if usesImageTool {
 		metrics.summarizeMediaLLMRequest(internalRequest)
 	}
@@ -162,14 +162,6 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	}
 	defer release()
 	metrics.releaseGeneration = release
-	if usesImageTool {
-		if err := validateMedia(); err != nil {
-			metrics.RecordExecutionTrace("ws_reject: media_quota")
-			metrics.Save(requestContext, false, err, nil)
-			writeWebsocketClose(clientConn, websocket.ClosePolicyViolation, err.Error())
-			return
-		}
-	}
 
 	responsesStateful := buildResponsesStatefulRequestContext(group, apiKeyID, requestModel, internalRequest)
 	if responsesStateful != nil {
@@ -189,6 +181,17 @@ func HandleResponsesWebsocket(c *gin.Context) {
 		return
 	}
 	defer session.upstreamConn.Close()
+	if usesImageTool {
+		if err := validateMedia(); err != nil {
+			metrics.RecordExecutionTrace("ws_reject: media_quota")
+			session.span.End(dbmodel.AttemptFailed, 429, err.Error())
+			balancer.ReleaseProbe(session.channel.ID, session.usedKey.ID, session.iter.CircuitModel())
+			metrics.Save(requestContext, false, err, session.iter.Attempts())
+			writeWebsocketClose(clientConn, websocket.ClosePolicyViolation, err.Error())
+			return
+		}
+	}
+
 	metrics.ActualModel = session.upstreamModel
 	session.upstreamConn.SetReadLimit(int64(maxSSEEventSize))
 	first := time.Duration(group.FirstTokenTimeOut) * time.Second
@@ -222,6 +225,14 @@ func HandleResponsesWebsocket(c *gin.Context) {
 			return nil, err
 		}
 		media := responsesRequestUsesImageTool(payload)
+		stream := true
+		req := &transformerModel.InternalLLMRequest{Model: name, Stream: &stream, RawAPIFormat: transformerModel.APIFormatOpenAIResponse, RawRequest: body, RawOnly: true}
+		m := newRelayMetrics(apiKeyID, name, req, media)
+		if err := m.reserveSpend(requestContext, session.channel.ID, session.upstreamModel, body); err != nil {
+			release()
+			m.releaseResources()
+			return nil, err
+		}
 		if media {
 			limit := mediaLimit
 			if key.MediaDailyLimit != nil {
@@ -229,12 +240,10 @@ func HandleResponsesWebsocket(c *gin.Context) {
 			}
 			if code, msg := mediaRequestQuotaError(requestContext, apiKeyID, limit, key.MaxCost); code != 0 {
 				release()
+				m.releaseResources()
 				return nil, errors.New(msg)
 			}
 		}
-		stream := true
-		req := &transformerModel.InternalLLMRequest{Model: name, Stream: &stream, RawAPIFormat: transformerModel.APIFormatOpenAIResponse, RawRequest: body, RawOnly: true}
-		m := newRelayMetrics(apiKeyID, name, req, media)
 		m.releaseGeneration = release
 		m.ClientIP = metrics.ClientIP
 		m.SessionTraceID = metrics.SessionTraceID
@@ -434,6 +443,14 @@ func establishResponsesWebsocketSessionWithDialer(ctx context.Context, c *gin.Co
 			continue
 		}
 
+		if metrics != nil {
+			if err := metrics.reserveSpend(ctx, channel.ID, item.ModelName, nil); err != nil {
+				balancer.ReleaseProbe(channel.ID, usedKey.ID, iter.CircuitModel())
+				iter.Skip(channel.ID, usedKey.ID, channel.Name, err.Error())
+				lastErr = err
+				continue
+			}
+		}
 		dialer, err := dialerFactory(channel)
 		if err != nil {
 			iter.Skip(channel.ID, usedKey.ID, channel.Name, err.Error())

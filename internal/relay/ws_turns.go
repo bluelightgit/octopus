@@ -158,10 +158,10 @@ func (t *wsTurns) settle(tr *wsTurn, outcome string) {
 		defer m.releaseGeneration()
 	}
 	m.Outcome = outcome
+	defer m.releaseResources()
 	if s.channel == nil {
 		return
 	}
-	defer m.discardBodyCaptures()
 	ok := outcome == "completed"
 	var cause error
 	status := model.AttemptSuccess

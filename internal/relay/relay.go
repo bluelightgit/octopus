@@ -106,9 +106,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 		activeIter = fallbackIter
 		fallbackIter = nil
 	}
-	if usesMedia && !reserveMediaRequest(c) {
-		return
-	}
+	mediaReserved := false
 
 	metrics := newRelayMetrics(apiKeyID, requestModel, internalRequest, usesMedia)
 	metrics.ClientIP = c.ClientIP()
@@ -122,7 +120,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 		protocol = "sse"
 	}
 	defer track(c, metrics, protocol)()
-	defer metrics.discardBodyCaptures()
+	defer metrics.releaseResources()
 	if usesMedia {
 		metrics.setMediaRequest(c.Request, "http")
 		metrics.summarizeMediaLLMRequest(internalRequest)
@@ -153,7 +151,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	}
 
 	var lastErr error
-	var firstCompatibilityErr error
+	var firstCompatibilityErr, budgetErr error
 	attemptStarted := false
 	stopRetries := false
 
@@ -290,6 +288,18 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 				continue
 			}
 
+			if err := metrics.reserveSpend(c.Request.Context(), channel.ID, item.ModelName, nil); err != nil {
+				budgetErr = err
+				balancer.ReleaseProbe(channel.ID, usedKey.ID, activeIter.CircuitModel())
+				activeIter.Skip(channel.ID, usedKey.ID, channel.Name, err.Error())
+				continue
+			}
+			if usesMedia && !mediaReserved {
+				if !reserveMediaRequest(c) {
+					return
+				}
+				mediaReserved = true
+			}
 			internalRequest.Model = item.ModelName
 			log.Infof("request model %s, mode: %d, forwarding to channel: %s model: %s base_url: %s (attempt %d/%d, sticky=%t, responses_stateful=%t)",
 				requestModel, group.Mode, channel.Name, item.ModelName, normalizeAffinityBaseURL(selectedBaseURL),
@@ -369,6 +379,11 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 		return
 	}
 
+	if !attemptStarted && budgetErr != nil {
+		writeRelayError(c, metrics, http.StatusTooManyRequests, budgetErr.Error())
+		metrics.Save(c.Request.Context(), false, budgetErr, mergeAttempts(primaryIter, fallbackIter, activeIter))
+		return
+	}
 	if !attemptStarted && firstCompatibilityErr != nil {
 		writeRelayError(c, metrics, http.StatusBadRequest, firstCompatibilityErr.Error())
 		metrics.RecordExecutionTrace(fmt.Sprintf("request_failed: compatibility_error=%s", firstCompatibilityErr.Error()))
