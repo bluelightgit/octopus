@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
-import { apiClient, setAuthStoreGetter } from '../client';
+import { persist, createJSONStorage } from 'zustand/middleware';
+import { API_BASE_URL, apiClient, setAuthStoreGetter } from '../client';
 import { logger } from '@/lib/logger';
 
 /**
@@ -114,6 +114,14 @@ export const useAuthStore = create<AuthState>()(
             },
 
             logout: () => {
+                const {token, isAPIKeyAuth} = get();
+                if (token && !isAPIKeyAuth) {
+                    void fetch(API_BASE_URL + '/api/v1/user/logout', {
+                        method: 'POST', keepalive: true,
+                        headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'},
+                        body: '{}',
+                    }).catch(() => {});
+                }
                 set({
                     isAuthenticated: false,
                     isAPIKeyAuth: false,
@@ -124,11 +132,12 @@ export const useAuthStore = create<AuthState>()(
             }
         }),
         {
-            name: 'auth-storage',
+            name: 'octopus-admin-session',
+            storage: createJSONStorage(() => sessionStorage),
             partialize: (state) => ({
-                token: state.token,
+                token: state.isAPIKeyAuth ? null : state.token,
                 expireAt: state.expireAt,
-                isAPIKeyAuth: state.isAPIKeyAuth,
+                isAPIKeyAuth: false,
             })
         }
     )
@@ -136,6 +145,7 @@ export const useAuthStore = create<AuthState>()(
 
 // 注册 auth store getter 到 apiClient
 if (typeof window !== 'undefined') {
+    try { localStorage.removeItem('auth-storage'); } catch { /* storage disabled */ }
     setAuthStoreGetter(() => {
         const state = useAuthStore.getState();
         return {

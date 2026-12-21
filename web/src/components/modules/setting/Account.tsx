@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { User, KeyRound, Lock, Eye, EyeOff } from 'lucide-react';
+import { apiClient } from '@/api/client';
+import { User, KeyRound, Lock, Eye, EyeOff, LogOut } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { useChangeUsername, useChangePassword, useAuth } from '@/api/endpoints/user';
@@ -56,7 +57,7 @@ export function SettingAccount() {
             toast.error(t('account.password.mismatch'));
             return;
         }
-        if (newPassword.length < 6) {
+        if (new TextEncoder().encode(newPassword.trim()).length < 12 || new TextEncoder().encode(newPassword).length > 72 || oldPassword === newPassword) {
             toast.error(t('account.password.tooShort'));
             return;
         }
@@ -80,6 +81,16 @@ export function SettingAccount() {
             <h2 className="text-lg font-bold text-card-foreground flex items-center gap-2">
                 <User className="h-5 w-5" />
                 {t('account.title')}
+                <Button variant="ghost" size="sm" className="ml-auto rounded-xl text-xs font-normal"
+                    onClick={async () => {
+                        if (!window.confirm(t('account.signOutConfirm'))) return;
+                        try {
+                            await apiClient.post('/api/v1/user/logout-all', {});
+                            logout();
+                        } catch { toast.error(t('account.signOutFailed')); }
+                    }}>
+                    <LogOut className="size-4" />{t('account.signOutAll')}
+                </Button>
             </h2>
 
             {/* 修改用户名 */}

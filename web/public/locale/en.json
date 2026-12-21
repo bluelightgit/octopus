@@ -322,6 +322,9 @@
             "syncFailed": "Failed to sync channel"
         },
         "account": {
+            "signOutAll": "Sign out all",
+            "signOutConfirm": "Sign out all admin sessions, including this one?",
+            "signOutFailed": "Sign out failed",
             "title": "Account Settings",
             "save": "Save",
             "saving": "Saving...",
@@ -340,7 +343,7 @@
                 "oldEmpty": "Please enter current password",
                 "newEmpty": "Please enter new password",
                 "mismatch": "Passwords do not match",
-                "tooShort": "Password must be at least 6 characters",
+                "tooShort": "Use a different password of 12–72 bytes",
                 "change": "Change Password",
                 "success": "Password changed successfully",
                 "failed": "Failed to change password"

@@ -322,6 +322,9 @@
             "syncFailed": "渠道同步失败"
         },
         "account": {
+            "signOutAll": "退出全部会话",
+            "signOutConfirm": "所有管理设备都将退出登录，确认继续？",
+            "signOutFailed": "退出失败",
             "title": "账户设置",
             "save": "保存",
             "saving": "保存中...",
@@ -340,7 +343,7 @@
                 "oldEmpty": "请输入当前密码",
                 "newEmpty": "请输入新密码",
                 "mismatch": "两次输入的密码不一致",
-                "tooShort": "密码长度至少为6位",
+                "tooShort": "请设置与旧密码不同的 12–72 字节密码",
                 "change": "修改密码",
                 "success": "密码修改成功",
                 "failed": "密码修改失败"

@@ -322,6 +322,9 @@
             "syncFailed": "供應源同步失敗"
         },
         "account": {
+            "signOutAll": "登出全部工作階段",
+            "signOutConfirm": "所有管理裝置都將登出，確認繼續？",
+            "signOutFailed": "登出失敗",
             "title": "帳戶設定",
             "save": "儲存",
             "saving": "儲存中...",
@@ -340,7 +343,7 @@
                 "oldEmpty": "請輸入當前密碼",
                 "newEmpty": "請輸入新密碼",
                 "mismatch": "兩次輸入的密碼不一致",
-                "tooShort": "密碼長度至少為6位",
+                "tooShort": "請設定與舊密碼不同的 12–72 位元組密碼",
                 "change": "修改密碼",
                 "success": "密碼修改成功",
                 "failed": "密碼修改失敗"

@@ -52,6 +52,8 @@ export function AppContainer() {
     useEffect(() => {
         if (authLoading) return;
         if (!isAuthenticated) {
+            queryClient.clear();
+            bootstrapStartedRef.current = false;
             setBootstrapComplete(true);
             return;
         }
