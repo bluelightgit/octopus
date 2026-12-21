@@ -13,6 +13,16 @@ var apiKeyCache = cache.New[int, model.APIKey](16)
 var apiKeyIDMap = cache.New[string, int](16)
 
 func APIKeyCreate(key *model.APIKey, ctx context.Context) error {
+	policy, err := CurrentSpendPolicy()
+	if err != nil {
+		return err
+	}
+	if key.DailyBudget == 0 {
+		key.DailyBudget = policy.NewKey.Daily
+	}
+	if key.MonthlyBudget == 0 {
+		key.MonthlyBudget = policy.NewKey.Monthly
+	}
 	if err := db.GetDB().WithContext(ctx).Create(key).Error; err != nil {
 		return fmt.Errorf("failed to create API key: %w", err)
 	}

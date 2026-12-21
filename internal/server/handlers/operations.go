@@ -13,6 +13,15 @@ import (
 
 func init() {
 	r := router.NewGroupRouter("/api/v1/operations").Use(middleware.Auth())
+	r.AddRoute(router.NewRoute("/spend", "GET").Handle(getSpend))
+	r.AddRoute(router.NewRoute("/spend", "POST").Use(middleware.RequireJSON()).Handle(func(c *gin.Context) {
+		var policy *op.SpendPolicy
+		if c.ShouldBindJSON(&policy) != nil || policy == nil || op.SetSpendPolicy(*policy) != nil {
+			resp.Error(c, 400, "invalid spend policy")
+			return
+		}
+		getSpend(c)
+	}))
 	r.AddRoute(router.NewRoute("/policy", "GET").Handle(func(c *gin.Context) { resp.Success(c, task.Status()) }))
 	r.AddRoute(router.NewRoute("/policy", "POST").Use(middleware.RequireJSON()).Handle(func(c *gin.Context) {
 		var p task.Policy
@@ -64,4 +73,13 @@ func init() {
 		}
 		resp.Success(c, true)
 	}))
+}
+
+func getSpend(c *gin.Context) {
+	s, err := op.BudgetReport(c.Request.Context())
+	if err != nil {
+		resp.Error(c, 500, "spend report unavailable")
+		return
+	}
+	resp.Success(c, s)
 }

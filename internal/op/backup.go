@@ -44,6 +44,9 @@ func DBExportAll(ctx context.Context, includeLogs, includeStats bool) (*model.DB
 	if err := conn.Find(&d.APIKeys).Error; err != nil {
 		return nil, fmt.Errorf("export api_keys: %w", err)
 	}
+	if err := conn.Find(&d.ChannelSpends).Error; err != nil {
+		return nil, err
+	}
 	if err := conn.Find(&d.APIKeySpends).Error; err != nil {
 		return nil, err
 	}
@@ -160,6 +163,11 @@ func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImpo
 			return fmt.Errorf("import api_keys: %w", err)
 		} else {
 			res.RowsAffected["api_keys"] = n
+		}
+		if n, err := createDoNothing(tx, dump.ChannelSpends); err != nil {
+			return fmt.Errorf("import channel spends: %w", err)
+		} else if len(dump.ChannelSpends) > 0 {
+			res.RowsAffected["channel_spends"] = n
 		}
 		if n, err := createDoNothing(tx, dump.APIKeySpends); err != nil {
 			return fmt.Errorf("import api key spends: %w", err)

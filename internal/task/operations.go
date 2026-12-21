@@ -156,6 +156,15 @@ func RunOperations() {
 	if p.Alerts {
 		alerts = detectAlerts(ctx, now, p.FailurePercent)
 	}
+	// Local spending alerts are on even if other operational checks are off.
+	// The existing webhook is still strictly opt-in.
+	if r, e := op.BudgetReport(ctx); e != nil {
+		alerts = append(alerts, "spend_ledger_error")
+	} else {
+		for _, code := range r.Alerts {
+			alerts = append(alerts, "spend_"+code)
+		}
+	}
 	backup := ""
 	if p.Keep > 0 {
 		var err error
@@ -168,7 +177,7 @@ func RunOperations() {
 	signature := fmt.Sprint(alerts)
 	if len(alerts) > 0 && (signature != monitor.fingerprint || now.Sub(monitor.lastSent) >= time.Hour) {
 		log.Warnf("operations alerts %v", alerts)
-		if p.Webhook && !notify(ctx, os.Getenv(hookEnv), alerts) {
+		if p.Alerts && p.Webhook && !notify(ctx, os.Getenv(hookEnv), alerts) {
 			alerts = append(alerts, "hook_failed")
 		} else {
 			monitor.lastSent = now

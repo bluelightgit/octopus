@@ -100,13 +100,13 @@ func SettleKey(id int, tokens int, amount float64) error {
 	if id <= 0 {
 		return nil
 	}
-	now := time.Now().UTC()
-	windows.Lock()
-	getWindow(id, now).tokens += max(tokens, 0)
-	windows.Unlock()
-	if amount <= 0 || db.GetDB() == nil {
+	return settleSpend(nil, id, 0, tokens, amount)
+}
+
+func addKeySpend(tx *gorm.DB, id int, now time.Time, amount float64) error {
+	if id <= 0 {
 		return nil
 	}
 	row := model.APIKeySpend{APIKeyID: id, Day: now.Format("2006-01-02"), Amount: amount}
-	return db.GetDB().Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "api_key_id"}, {Name: "day"}}, DoUpdates: clause.Assignments(map[string]any{"amount": gorm.Expr("api_key_spends.amount + ?", amount)})}).Create(&row).Error
+	return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "api_key_id"}, {Name: "day"}}, DoUpdates: clause.Assignments(map[string]any{"amount": gorm.Expr("api_key_spends.amount + ?", amount)})}).Create(&row).Error
 }

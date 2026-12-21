@@ -12,6 +12,7 @@ import (
 
 type SettingKey string
 
+const SettingKeySpendPolicy SettingKey = "spend_policy"
 const SettingKeyOperations SettingKey = "operations_policy"
 
 const (
@@ -40,6 +41,7 @@ type Setting struct {
 func DefaultSettings() []Setting {
 	return []Setting{
 		{Key: SettingKeyOperations, Value: "{}"},
+		{Key: SettingKeySpendPolicy, Value: "{}"},
 		{Key: SettingKeyProxyURL, Value: ""},
 		{Key: SettingKeyStatsSaveInterval, Value: "10"},          // 默认10分钟保存一次统计信息
 		{Key: SettingKeyCORSAllowOrigins, Value: ""},             // CORS 默认不允许跨域，设置为 "*" 才允许所有来源
@@ -70,6 +72,8 @@ func defaultEnvIntString(suffix string, fallback int) string {
 
 func (s *Setting) Validate() error {
 	switch s.Key {
+	case SettingKeySpendPolicy:
+		return fmt.Errorf("use the operations budget endpoint")
 	case SettingKeyModelInfoUpdateInterval, SettingKeySyncLLMInterval, SettingKeyRelayLogKeepPeriod,
 		SettingKeyCircuitBreakerThreshold, SettingKeyCircuitBreakerCooldown, SettingKeyCircuitBreakerMaxCooldown:
 		_, err := strconv.Atoi(s.Value)

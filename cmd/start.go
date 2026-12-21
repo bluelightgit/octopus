@@ -60,6 +60,11 @@ var startCmd = &cobra.Command{
 			return
 		}
 
+		if err := op.InitSpend(cmd.Context()); err != nil {
+			log.Errorf("budget init error: %v", err)
+			return
+		}
+
 		if err := server.Start(); err != nil {
 			log.Errorf("server start error: %v", err)
 			return

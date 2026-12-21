@@ -85,6 +85,7 @@ func InitDB(dbType, dsn string, debug bool) error {
 		&model.APIKey{},
 		&model.APIKeyMediaUsage{},
 		&model.APIKeySpend{},
+		&model.ChannelSpend{},
 		&model.Setting{},
 		&model.StatsTotal{},
 		&model.StatsDaily{},
