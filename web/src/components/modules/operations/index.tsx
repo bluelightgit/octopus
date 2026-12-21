@@ -23,6 +23,7 @@ import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SpendProtection } from './SpendProtection';
 import { PageWrapper } from '@/components/common/PageWrapper';
 
 const base = '/api/v1/operations';
@@ -677,7 +678,10 @@ export function Operations() {
                 ) : tab === 'usage' ? (
                     <Analysis />
                 ) : (
-                    <Automation />
+                    <div className="space-y-4">
+                        <SpendProtection />
+                        <Automation />
+                    </div>
                 )}
             </div>
         </PageWrapper>

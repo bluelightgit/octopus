@@ -81,5 +81,18 @@ func getSpend(c *gin.Context) {
 		resp.Error(c, 500, "spend report unavailable")
 		return
 	}
-	resp.Success(c, s)
+	// Only the selector label and ID belong in this response.
+	channels, err := op.ChannelList(c.Request.Context())
+	if err != nil {
+		resp.Error(c, 500, "channels unavailable")
+		return
+	}
+	names := make(map[int]string, len(channels))
+	for _, ch := range channels {
+		names[ch.ID] = ch.Name
+	}
+	resp.Success(c, struct {
+		op.SpendReport
+		Names map[int]string
+	}{s, names})
 }
