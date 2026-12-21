@@ -19,7 +19,7 @@ import (
 
 func TestStreamLogFlushesBeforeAnyLogArrives(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	token, err := op.RelayLogStreamTokenCreate()
+	token, err := op.RelayLogStreamTokenCreate(func() bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestLogFiltersListAndStream(t *testing.T) {
 
 	server := httptest.NewServer(engine)
 	defer server.Close()
-	token, err := op.RelayLogStreamTokenCreate()
+	token, err := op.RelayLogStreamTokenCreate(func() bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}

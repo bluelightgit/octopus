@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/bluelightgit/octopus/internal/server/auth"
 	"mime"
 	"net/http"
 	"net/netip"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bluelightgit/octopus/internal/model"
 	"github.com/bluelightgit/octopus/internal/op"
@@ -124,7 +126,8 @@ func clearLog(c *gin.Context) {
 }
 
 func getStreamToken(c *gin.Context) {
-	token, err := op.RelayLogStreamTokenCreate()
+	bearer := strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
+	token, err := op.RelayLogStreamTokenCreate(func() bool { return auth.VerifyJWTToken(bearer) })
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
@@ -212,12 +215,12 @@ func downloadLogBody(c *gin.Context) {
 
 func streamLog(c *gin.Context) {
 	token := c.Query("token")
-	if token == "" || !op.RelayLogStreamTokenVerify(token) {
+	valid := op.RelayLogStreamTokenTake(token)
+	if valid == nil {
 		resp.Error(c, http.StatusUnauthorized, "invalid stream token")
 		return
 	}
 
-	op.RelayLogStreamTokenRevoke(token)
 	filter, err := parseRelayLogFilter(c)
 	if err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
@@ -238,13 +241,18 @@ func streamLog(c *gin.Context) {
 	c.Writer.Flush()
 
 	ctx := c.Request.Context()
-
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-ticker.C:
+			if !valid() {
+				return
+			}
 		case log, ok := <-logChan:
-			if !ok {
+			if !ok || !valid() {
 				return
 			}
 			data, err := json.Marshal(log)

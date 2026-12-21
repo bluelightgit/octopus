@@ -83,14 +83,9 @@ go run main.go start
 http://localhost:3000
 ```
 
-### 🔐 Default Credentials
+### 🔐 First sign-in
 
-After first launch, visit http://localhost:8080 and log in to the management panel with:
-
-- **Username**: `admin`
-- **Password**: `admin`
-
-> ⚠️ **Security Notice**: Please change the default password immediately after first login.
+The first administrator is `admin`. On an empty database, set `OCTOPUS_INITIAL_ADMIN_PASSWORD` (12–72 bytes) or read the randomly generated password from `data/initial-admin-password` in the server's working directory. Change it after signing in. Existing accounts are preserved. Admin sessions expire within 24 hours and end on a server restart or account change.
 
 ### 📝 Configuration File
 

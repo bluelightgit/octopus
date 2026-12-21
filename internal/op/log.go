@@ -3,7 +3,8 @@ package op
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
+	"fmt"
+
 	"errors"
 	"strings"
 	"sync"
@@ -36,28 +37,41 @@ var sqliteMaintenanceLock sync.Mutex
 var relayLogSubscribers = make(map[chan model.RelayLog]RelayLogFilter)
 var relayLogSubscribersLock sync.RWMutex
 
-var relayLogStreamTokens = make(map[string]struct{})
-var relayLogStreamTokensLock sync.RWMutex
+type logStreamTicket struct {
+	expires time.Time
+	valid   func() bool
+}
 
-func RelayLogStreamTokenCreate() (string, error) {
-	bytes := make([]byte, 32)
-	if _, err := rand.Read(bytes); err != nil {
-		return "", err
-	}
-	token := hex.EncodeToString(bytes)
+var relayLogStreamTokens = make(map[string]logStreamTicket)
+var relayLogStreamTokensLock sync.Mutex
 
+func RelayLogStreamTokenCreate(valid func() bool) (string, error) {
+	token := rand.Text()
+	now := time.Now()
 	relayLogStreamTokensLock.Lock()
-	relayLogStreamTokens[token] = struct{}{}
-	relayLogStreamTokensLock.Unlock()
-
+	defer relayLogStreamTokensLock.Unlock()
+	for k, v := range relayLogStreamTokens {
+		if !v.expires.After(now) {
+			delete(relayLogStreamTokens, k)
+		}
+	}
+	if len(relayLogStreamTokens) >= 1024 || valid == nil || !valid() {
+		return "", fmt.Errorf("stream ticket unavailable")
+	}
+	relayLogStreamTokens[token] = logStreamTicket{now.Add(time.Minute), valid}
 	return token, nil
 }
 
-func RelayLogStreamTokenVerify(token string) bool {
-	relayLogStreamTokensLock.RLock()
-	_, ok := relayLogStreamTokens[token]
-	relayLogStreamTokensLock.RUnlock()
-	return ok
+// Consume in one critical section so a ticket can never open two streams.
+func RelayLogStreamTokenTake(token string) func() bool {
+	relayLogStreamTokensLock.Lock()
+	ticket, ok := relayLogStreamTokens[token]
+	delete(relayLogStreamTokens, token)
+	relayLogStreamTokensLock.Unlock()
+	if !ok || !ticket.expires.After(time.Now()) || !ticket.valid() {
+		return nil
+	}
+	return ticket.valid
 }
 
 func RelayLogStreamTokenRevoke(token string) {
