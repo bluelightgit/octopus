@@ -110,10 +110,11 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 
 	metrics := newRelayMetrics(apiKeyID, requestModel, internalRequest, usesMedia)
 	metrics.ClientIP = c.ClientIP()
+	trace := newConversationTrace(apiKeyID, group.ID, requestModel, internalRequest)
 	if responsesStateful != nil {
 		metrics.SessionTraceID = responsesStateful.SessionTraceID
-	} else if conversationAffinity != nil {
-		metrics.SessionTraceID = conversationAffinity.SessionTraceID
+	} else if trace != nil {
+		metrics.SessionTraceID = trace.id
 	}
 	protocol := "http"
 	if internalRequest.Stream != nil && *internalRequest.Stream {
@@ -148,6 +149,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 		iter:                 activeIter,
 		responsesStateful:    responsesStateful,
 		conversationAffinity: conversationAffinity,
+		conversationTrace:    trace,
 	}
 
 	var lastErr error
@@ -469,7 +471,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 	if fwdErr == nil {
 		// ====== 成功 ======
 		ra.collectResponse()
-		ra.conversationAffinity.rememberSessionResponse(ra.apiKeyID, ra.groupID, ra.requestModel, ra.metrics.InternalResponse)
+		ra.conversationTrace.rememberResponse(ra.metrics.InternalResponse)
 		ra.metrics.reserveUsage()
 		costDelta := ra.metrics.Stats.TotalCost()
 		op.ChannelKeyUpdate(ra.usedKey, costDelta)

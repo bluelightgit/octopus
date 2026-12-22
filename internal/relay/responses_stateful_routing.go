@@ -25,7 +25,6 @@ type responsesStatefulRequestContext struct {
 	HasContinuationState bool
 	SessionTraceID       string
 	apiKeyID             int
-	ttl                  time.Duration
 	mu                   sync.Mutex
 	// WebSocket peers may reconnect before the original connection closes.
 	liveRoute *affinityRoute
@@ -72,7 +71,7 @@ func buildResponsesStatefulRequestContext(group dbmodel.Group, apiKeyID int, req
 	pinnedRoute, selectedLookupKey := getResponsesAffinityRoute(apiKeyID, lookupKeys, ttl)
 	var sessionTraceID string
 	if hasContinuationState {
-		sessionTraceID = sessionTraces.lookup(apiKeyID, lookupKeys, ttl)
+		sessionTraceID, _ = sessionTraces.resolve(apiKeyID, lookupKeys)
 	}
 	if sessionTraceID == "" && state.ConversationID != "" {
 		key := responsesAffinityKeyForConversation(group.ID, requestModel, state.ConversationID)
@@ -96,7 +95,6 @@ func buildResponsesStatefulRequestContext(group dbmodel.Group, apiKeyID int, req
 		HasContinuationState: hasContinuationState,
 		SessionTraceID:       sessionTraceID,
 		apiKeyID:             apiKeyID,
-		ttl:                  ttl,
 	}
 }
 
@@ -151,7 +149,7 @@ func (c *responsesStatefulRequestContext) ObserveLookupKey(key string) {
 		rememberResponsesAffinityRoute(c.apiKeyID, []string{key}, *c.liveRoute)
 	}
 	if c.SessionTraceID != "" {
-		sessionTraces.remember(c.apiKeyID, key, c.SessionTraceID, c.ttl)
+		sessionTraces.remember(c.apiKeyID, key, c.SessionTraceID)
 	}
 }
 

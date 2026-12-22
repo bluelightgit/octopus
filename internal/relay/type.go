@@ -116,6 +116,7 @@ type relayRequest struct {
 	iter                 *balancer.Iterator
 	responsesStateful    *responsesStatefulRequestContext
 	conversationAffinity *conversationAffinityRequestContext
+	conversationTrace    *conversationTrace
 }
 
 // relayAttempt 尝试级上下文

@@ -96,6 +96,22 @@ func lastRelayLog(t *testing.T, ctx context.Context) dbmodel.RelayLog {
 }
 
 func TestRelayLogLinksChatTurnsAndRecordsClientIP(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode dbmodel.GroupRouteAffinityMode
+		keep int
+	}{
+		{"auto", dbmodel.GroupRouteAffinityModeAuto, 60},
+		{"zero-retention", dbmodel.GroupRouteAffinityModeAuto, 0},
+		{"off", dbmodel.GroupRouteAffinityModeOff, 60},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkChatSessionLog(t, tc.mode, tc.keep)
+		})
+	}
+}
+
+func checkChatSessionLog(t *testing.T, mode dbmodel.GroupRouteAffinityMode, keep int) {
 	ctx := setupRelayTestEnv(t)
 	apiKey := createRelayTestAPIKey(t, ctx)
 	requestModel := fmt.Sprintf("chat-session-log-%d", time.Now().UnixNano())
@@ -116,7 +132,7 @@ func TestRelayLogLinksChatTurnsAndRecordsClientIP(t *testing.T) {
 	}))
 	defer upstream.Close()
 	channel := createRelayTestChannel(t, ctx, "session-chat", outbound.OutboundTypeOpenAIChat, upstream.URL+"/v1")
-	group := &dbmodel.Group{Name: requestModel, Mode: dbmodel.GroupModeFailover, SessionKeepTime: 60}
+	group := &dbmodel.Group{Name: requestModel, Mode: dbmodel.GroupModeFailover, RouteAffinityMode: mode, SessionKeepTime: keep}
 	if err := op.GroupCreate(group, ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -149,10 +165,13 @@ func TestRelayLogLinksChatTurnsAndRecordsClientIP(t *testing.T) {
 	const opening = `[{"role":"user","content":"first question"}]`
 	const continuation = `[{"role":"user","content":"first question"},{"role":"assistant","content":"first answer"},{"role":"user","content":"next question"}]`
 	first := call(opening, "198.51.100.20:1234", "203.0.113.80", true)
-	next := call(continuation, "192.0.2.1:1234", "198.51.100.20", false)
+	next := call(continuation, "192.0.2.1:1234", "198.51.100.20", keep == 0)
 	independent := call(opening, "198.51.100.20:1234", "203.0.113.80", false)
-	if first.SessionTraceID == "" || next.SessionTraceID != first.SessionTraceID || independent.SessionTraceID == first.SessionTraceID {
+	if first.SessionTraceID == "" || next.SessionTraceID != first.SessionTraceID || independent.SessionTraceID == "" || independent.SessionTraceID == first.SessionTraceID {
 		t.Fatalf("unexpected session IDs: first %q, next %q, independent %q", first.SessionTraceID, next.SessionTraceID, independent.SessionTraceID)
+	}
+	if (mode == dbmodel.GroupRouteAffinityModeOff || keep == 0) && strings.Contains(fmt.Sprint(next.ExecutionTrace), "conversation_affinity") {
+		t.Fatal("tracing unexpectedly enabled route affinity")
 	}
 	if first.ClientIP != "198.51.100.20" || next.ClientIP != first.ClientIP {
 		t.Fatalf("unexpected client IPs: direct %q, proxied %q", first.ClientIP, next.ClientIP)

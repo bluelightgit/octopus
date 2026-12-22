@@ -6,7 +6,10 @@ import (
 	"time"
 )
 
-const maxSessionTraceKeys = 8192
+const (
+	maxSessionTraceKeys = 8192
+	sessionTraceTTL     = 24 * time.Hour
+)
 
 type sessionTraceKey struct {
 	apiKeyID int
@@ -29,13 +32,16 @@ type sessionTraceCache struct {
 
 var sessionTraces = sessionTraceCache{entries: make(map[sessionTraceKey]*list.Element)}
 
-func (c *sessionTraceCache) lookup(apiKeyID int, hints []string, ttl time.Duration) string {
+// resolve reports whether any hint was known. A known but ambiguous result
+// must not fall back to weaker evidence (e.g. the same last two turns).
+func (c *sessionTraceCache) resolve(apiKeyID int, hints []string) (string, bool) {
 	if len(hints) == 0 {
-		return ""
+		return "", false
 	}
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	var match string
 	for _, hint := range hints {
 		key := sessionTraceKey{apiKeyID: apiKeyID, hint: hint}
 		element := c.entries[key]
@@ -43,27 +49,28 @@ func (c *sessionTraceCache) lookup(apiKeyID int, hints []string, ttl time.Durati
 			continue
 		}
 		entry := element.Value.(sessionTraceEntry)
-		if now.Sub(entry.seenAt) > ttl {
+		if now.Sub(entry.seenAt) > sessionTraceTTL {
 			c.use.Remove(element)
 			delete(c.entries, key)
 			continue
 		}
-		if entry.traceID != "" {
-			c.use.MoveToFront(element)
-			return entry.traceID
+		if entry.traceID == "" || match != "" && match != entry.traceID {
+			return "", true
 		}
+		match = entry.traceID
+		c.use.MoveToFront(element)
 	}
-	return ""
+	return match, match != ""
 }
 
-func (c *sessionTraceCache) remember(apiKeyID int, hint, traceID string, ttl time.Duration) {
+func (c *sessionTraceCache) remember(apiKeyID int, hint, traceID string) {
 	key := sessionTraceKey{apiKeyID: apiKeyID, hint: hint}
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if element := c.entries[key]; element != nil {
 		previous := element.Value.(sessionTraceEntry)
-		if now.Sub(previous.seenAt) <= ttl && previous.traceID != traceID {
+		if now.Sub(previous.seenAt) <= sessionTraceTTL && previous.traceID != traceID {
 			// A hint shared by independent requests is ambiguous until it expires.
 			traceID = ""
 		}

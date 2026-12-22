@@ -1,7 +1,6 @@
 package relay
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -19,9 +18,6 @@ type conversationAffinityRequestContext struct {
 	LookupKeys        []string
 	SelectedLookupKey string
 	PreferredRoute    *affinityRoute
-	SessionTraceID    string
-	envelope          canonicalConversationEnvelope
-	ttl               time.Duration
 }
 
 func (c *conversationAffinityRequestContext) HasLookupKeys() bool {
@@ -125,44 +121,11 @@ func buildConversationAffinityRequestContext(group dbmodel.Group, apiKeyID int, 
 
 	ttl := time.Duration(group.SessionKeepTime) * time.Second
 	preferredRoute, selectedLookupKey := getConversationAffinityRoute(apiKeyID, lookupKeys, ttl)
-	sessionTraceID := sessionTraces.lookup(apiKeyID, lookupKeys, ttl)
-	if sessionTraceID == "" {
-		sessionTraceID = strings.ToLower(rand.Text())
-	}
 	return &conversationAffinityRequestContext{
 		Mode:              mode,
 		LookupKeys:        lookupKeys,
 		SelectedLookupKey: selectedLookupKey,
 		PreferredRoute:    preferredRoute,
-		SessionTraceID:    sessionTraceID,
-		envelope:          envelope,
-		ttl:               ttl,
-	}
-}
-
-func (c *conversationAffinityRequestContext) rememberSessionResponse(apiKeyID, groupID int, requestModel string, response *transformerModel.InternalLLMResponse) {
-	if c == nil || c.SessionTraceID == "" || response == nil {
-		return
-	}
-	for _, choice := range response.Choices {
-		if choice.Message == nil {
-			continue
-		}
-		message := *choice.Message
-		if message.Role == "" {
-			message.Role = "assistant"
-		}
-		canonical := canonicalizeConversationMessages([]transformerModel.Message{message})
-		if len(canonical) == 0 || canonical[0].Role != "assistant" {
-			continue
-		}
-		// Only match a completed exchange. A repeated initial prompt alone is ambiguous.
-		envelope := c.envelope
-		messages := envelope.Messages
-		envelope.Messages = append(messages[:len(messages):len(messages)], canonical[0])
-		if key := conversationAffinityKey(groupID, requestModel, envelope); key != "" {
-			sessionTraces.remember(apiKeyID, key, c.SessionTraceID, c.ttl)
-		}
 	}
 }
 
@@ -226,17 +189,7 @@ func canonicalizeConversationMessages(messages []transformerModel.Message) []can
 	result := make([]canonicalConversationMessage, 0, len(messages))
 	hasConversationSignal := false
 	for _, message := range messages {
-		canonical := canonicalConversationMessage{
-			Role:               strings.TrimSpace(strings.ToLower(message.Role)),
-			Name:               sanitizeAffinityString(ptrStringValue(message.Name)),
-			ToolCallID:         sanitizeAffinityString(ptrStringValue(message.ToolCallID)),
-			Refusal:            sanitizeAffinityString(message.Refusal),
-			Reasoning:          sanitizeAffinityString(message.GetReasoningContent()),
-			ReasoningSignature: sanitizeAffinityString(ptrStringValue(message.ReasoningSignature)),
-			CacheControl:       canonicalizeCacheControl(message.CacheControl),
-			Content:            canonicalizeConversationContent(message.Content),
-			ToolCalls:          canonicalizeConversationToolCalls(message.ToolCalls),
-		}
+		canonical := canonicalizeConversationMessage(message)
 		if canonical.Role != "system" && isSubstantiveConversationMessage(canonical) {
 			hasConversationSignal = true
 		}
@@ -246,6 +199,20 @@ func canonicalizeConversationMessages(messages []transformerModel.Message) []can
 		return nil
 	}
 	return result
+}
+
+func canonicalizeConversationMessage(message transformerModel.Message) canonicalConversationMessage {
+	return canonicalConversationMessage{
+		Role:               strings.TrimSpace(strings.ToLower(message.Role)),
+		Name:               sanitizeAffinityString(ptrStringValue(message.Name)),
+		ToolCallID:         sanitizeAffinityString(ptrStringValue(message.ToolCallID)),
+		Refusal:            sanitizeAffinityString(message.Refusal),
+		Reasoning:          sanitizeAffinityString(message.GetReasoningContent()),
+		ReasoningSignature: sanitizeAffinityString(ptrStringValue(message.ReasoningSignature)),
+		CacheControl:       canonicalizeCacheControl(message.CacheControl),
+		Content:            canonicalizeConversationContent(message.Content),
+		ToolCalls:          canonicalizeConversationToolCalls(message.ToolCalls),
+	}
 }
 
 func isSubstantiveConversationMessage(message canonicalConversationMessage) bool {
