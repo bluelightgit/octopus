@@ -16,8 +16,12 @@ import (
 type conversationTrace struct {
 	apiKeyID int
 	id       string
+	scope    traceDigest
 	prefix   traceDigest
 	hasInput bool
+	// Track two consecutive user turns without retaining any message bodies.
+	previous, current traceDigest
+	answered          bool
 }
 
 type traceDigest [sha256.Size]byte
@@ -32,8 +36,19 @@ func (d traceDigest) extend(data []byte) traceDigest {
 	return d
 }
 
-func (d traceDigest) key() string {
-	return "chat:" + hex.EncodeToString(d[:])
+func (d traceDigest) key(kind string) string {
+	return kind + ":" + hex.EncodeToString(d[:])
+}
+
+func (t *conversationTrace) toolKey(id string) string {
+	return t.scope.extend([]byte(id)).key("tool")
+}
+
+func (t *conversationTrace) recentKey() string {
+	if !t.answered || t.previous == (traceDigest{}) {
+		return ""
+	}
+	return t.previous.extend(t.current[:]).key("recent")
 }
 
 func newTraceID() string { return strings.ToLower(rand.Text()) }
@@ -52,16 +67,30 @@ func newConversationTrace(apiKeyID, groupID int, requestModel string, req *model
 		t.id = newTraceID()
 		return t
 	}
-	t.prefix = sha256.Sum256([]byte(fmt.Sprintf("%d/%s/%s", groupID, req.RawAPIFormat, requestModel)))
+	t.scope = sha256.Sum256([]byte(fmt.Sprintf("%d/%s/%s", groupID, req.RawAPIFormat, requestModel)))
+	t.prefix = t.scope
 	var hints []string
+	var recent string
 	for _, message := range req.Messages {
 		m := traceMessage(message)
 		t.append(m)
+		// A client-provided assistant tool call is not evidence by itself.
+		// Only a result referencing a previously observed tool ID qualifies.
+		if m.Role == "tool" && m.ToolCallID != "" {
+			hints = append(hints, t.toolKey(m.ToolCallID))
+		}
 		if t.hasInput && m.Role == "assistant" && isSubstantiveConversationMessage(m) {
-			hints = append(hints, t.prefix.key())
+			hints = append(hints, t.prefix.key("prefix"))
+			recent = t.recentKey()
 		}
 	}
-	t.id, _ = sessionTraces.resolve(apiKeyID, hints)
+	// Tool results and exact history must agree. Try the last two complete
+	// turns only if neither strong signal was known (e.g. a sliding window).
+	var known bool
+	t.id, known = sessionTraces.resolve(apiKeyID, hints)
+	if !known && recent != "" {
+		t.id, _ = sessionTraces.resolve(apiKeyID, []string{recent})
+	}
 	if t.id == "" {
 		t.id = newTraceID()
 	}
@@ -86,11 +115,27 @@ func traceMessage(message model.Message) canonicalConversationMessage {
 }
 
 func (t *conversationTrace) append(m canonicalConversationMessage) {
-	if (m.Role == "user" || m.Role == "tool") && isSubstantiveConversationMessage(m) {
+	substantive := isSubstantiveConversationMessage(m)
+	if (m.Role == "user" || m.Role == "tool") && substantive {
 		t.hasInput = true
 	}
 	data, _ := json.Marshal(m) // canonical messages contain only strings, structs and slices
-	t.prefix = t.prefix.extend(data)
+	digest := sha256.Sum256(data)
+	t.prefix = t.prefix.extend(digest[:])
+	if m.Role == "user" {
+		t.previous = traceDigest{}
+		if t.answered {
+			t.previous = t.current
+		}
+		t.current = traceDigest{}
+		if substantive {
+			t.current = t.scope
+		}
+	}
+	if t.current != (traceDigest{}) {
+		t.current = t.current.extend(digest[:])
+		t.answered = m.Role == "assistant" && substantive && len(m.ToolCalls) == 0
+	}
 }
 
 func (t *conversationTrace) rememberResponse(response *model.InternalLLMResponse) {
@@ -112,6 +157,14 @@ func (t *conversationTrace) rememberResponse(response *model.InternalLLMResponse
 		// or a purported assistant reply supplied by the client.
 		completed := *t
 		completed.append(m)
-		sessionTraces.remember(t.apiKeyID, completed.prefix.key(), t.id)
+		sessionTraces.remember(t.apiKeyID, completed.prefix.key("prefix"), t.id)
+		for _, call := range m.ToolCalls {
+			if call.ID != "" {
+				sessionTraces.remember(t.apiKeyID, t.toolKey(call.ID), t.id)
+			}
+		}
+		if recent := completed.recentKey(); recent != "" {
+			sessionTraces.remember(t.apiKeyID, recent, t.id)
+		}
 	}
 }
