@@ -9,13 +9,96 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	dbmodel "github.com/bluelightgit/octopus/internal/model"
 	"github.com/bluelightgit/octopus/internal/op"
 	"github.com/bluelightgit/octopus/internal/transformer/inbound"
 	"github.com/bluelightgit/octopus/internal/transformer/outbound"
 	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
 )
+
+func TestResponsesTraceWithoutRouteAffinity(t *testing.T) {
+	ctx := setupRelayTestEnv(t)
+	key := createRelayTestAPIKey(t, ctx)
+	name := "native-" + newTraceID()
+	group := &dbmodel.Group{
+		Name: name, Mode: dbmodel.GroupModeFailover, RouteAffinityMode: dbmodel.GroupRouteAffinityModeOff,
+		PreferredProtocolFamily: dbmodel.GroupProtocolFamilyOpenAIResponses, ResponsesWebsocketEnabled: true,
+	}
+	if err := op.GroupCreate(group, ctx); err != nil {
+		t.Fatal(err)
+	}
+	upgrader := websocket.Upgrader{}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !websocket.IsWebSocketUpgrade(r) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(gin.H{"object": "response", "id": "resp_first", "status": "completed", "model": name, "output": []any{}})
+			return
+		}
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for _, id := range []string{"resp_ws1", "resp_ws2", "resp_ws3"} {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+			_ = conn.WriteJSON(gin.H{"type": "response.completed", "response": gin.H{"id": id, "object": "response", "status": "completed", "output": []any{}}})
+		}
+	}))
+	defer upstream.Close()
+	channel := createRelayTestChannel(t, ctx, "native", outbound.OutboundTypeOpenAIResponse, upstream.URL+"/v1")
+	if err := op.GroupItemAdd(&dbmodel.GroupItem{GroupID: group.ID, ChannelID: channel.ID, ModelName: name}, ctx); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Set("api_key_id", key.ID)
+	body, _ := json.Marshal(gin.H{"model": name, "input": "hi"})
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(string(body)))
+	c.Request.Header.Set("Content-Type", "application/json")
+	Handler(inbound.InboundTypeOpenAIResponse, c)
+	if w.Code != 200 {
+		t.Fatalf("responses HTTP %d: %s", w.Code, w.Body)
+	}
+	first := lastRelayLog(t, ctx).SessionTraceID
+	if first == "" {
+		t.Fatal("no HTTP trace with routing off")
+	}
+	server := newResponsesWebsocketTestServer(key.ID, name)
+	defer server.Close()
+	ws, _, err := websocket.DefaultDialer.Dial(websocketURLFromHTTP(server.URL), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for i, prev := range []string{"resp_first", "resp_ws1", ""} {
+		frame := gin.H{"model": name, "type": "response.create", "input": "next"}
+		if prev != "" {
+			frame["previous_response_id"] = prev
+		}
+		if err := ws.WriteJSON(frame); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := ws.ReadMessage(); err != nil {
+			t.Fatal(err)
+		}
+		got := lastRelayLog(t, ctx).SessionTraceID
+		if got == "" || (got == first) != (prev != "") {
+			t.Fatalf("incorrect association for frame %d, previous=%q", i, prev)
+		}
+	}
+	for _, id := range []string{"resp_first", "resp_ws1", "resp_ws2", "resp_ws3"} {
+		k := responsesAffinityKeyForResponseID(group.ID, name, id)
+		if route, _ := getResponsesAffinityRoute(key.ID, []string{k}, time.Hour); route != nil {
+			t.Fatal("a logging hint leaked into the disabled route cache")
+		}
+	}
+}
 
 func TestChatTraceStreamingToolCallSurvivesFailover(t *testing.T) {
 	for _, mode := range []dbmodel.GroupRouteAffinityMode{dbmodel.GroupRouteAffinityModeAuto, dbmodel.GroupRouteAffinityModeStrict} {

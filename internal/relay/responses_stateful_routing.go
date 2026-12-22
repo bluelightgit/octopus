@@ -1,7 +1,6 @@
 package relay
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -23,7 +22,6 @@ type responsesStatefulRequestContext struct {
 	SelectedLookupKey    string
 	PinnedRoute          *affinityRoute
 	HasContinuationState bool
-	SessionTraceID       string
 	apiKeyID             int
 	mu                   sync.Mutex
 	// WebSocket peers may reconnect before the original connection closes.
@@ -39,29 +37,33 @@ type responsesRequestState struct {
 
 var responsesAffinityStore sync.Map
 
+func (state responsesRequestState) lookupKeys(groupID int, requestModel string) []string {
+	lookupKeys := make([]string, 0, 6)
+	if state.PreviousResponseID != "" {
+		lookupKeys = append(lookupKeys, responsesAffinityKeyForResponseID(groupID, requestModel, state.PreviousResponseID))
+	}
+	if state.ConversationID != "" {
+		lookupKeys = append(lookupKeys, responsesAffinityKeyForConversation(groupID, requestModel, state.ConversationID))
+	}
+	for _, encryptedContent := range state.EncryptedContents {
+		lookupKeys = append(lookupKeys, responsesAffinityKeyForEncryptedContent(groupID, requestModel, encryptedContent))
+	}
+	return compactStrings(lookupKeys)
+}
+
+// Native operations also consult the route without creating a logged generation.
 func buildResponsesStatefulRequestContext(group dbmodel.Group, apiKeyID int, requestModel string, req *transformerModel.InternalLLMRequest) *responsesStatefulRequestContext {
 	if req == nil || req.RawAPIFormat != transformerModel.APIFormatOpenAIResponse {
 		return nil
 	}
+	return responsesRoute(group, apiKeyID, requestModel, parseResponsesRequestState(req.RawRequest).lookupKeys(group.ID, requestModel))
+}
 
+func responsesRoute(group dbmodel.Group, apiKeyID int, requestModel string, lookupKeys []string) *responsesStatefulRequestContext {
 	mode := group.GetResponsesStatefulRoutingMode()
 	if mode == dbmodel.GroupResponsesStatefulRoutingModeOff {
 		return nil
 	}
-
-	state := parseResponsesRequestState(req.RawRequest)
-	lookupKeys := make([]string, 0, 6)
-	if state.PreviousResponseID != "" {
-		lookupKeys = append(lookupKeys, responsesAffinityKeyForResponseID(group.ID, requestModel, state.PreviousResponseID))
-	}
-	if state.ConversationID != "" {
-		lookupKeys = append(lookupKeys, responsesAffinityKeyForConversation(group.ID, requestModel, state.ConversationID))
-	}
-	for _, encryptedContent := range state.EncryptedContents {
-		lookupKeys = append(lookupKeys, responsesAffinityKeyForEncryptedContent(group.ID, requestModel, encryptedContent))
-	}
-	lookupKeys = compactStrings(lookupKeys)
-
 	hasContinuationState := len(lookupKeys) > 0
 	if mode == dbmodel.GroupResponsesStatefulRoutingModeStrict && len(lookupKeys) == 0 {
 		lookupKeys = append(lookupKeys, responsesAffinityKeyForStrictFallback(group.ID, requestModel))
@@ -69,31 +71,12 @@ func buildResponsesStatefulRequestContext(group dbmodel.Group, apiKeyID int, req
 
 	ttl := responsesAffinityTTL(group)
 	pinnedRoute, selectedLookupKey := getResponsesAffinityRoute(apiKeyID, lookupKeys, ttl)
-	var sessionTraceID string
-	if hasContinuationState {
-		sessionTraceID, _ = sessionTraces.resolve(apiKeyID, lookupKeys)
-	}
-	if sessionTraceID == "" && state.ConversationID != "" {
-		key := responsesAffinityKeyForConversation(group.ID, requestModel, state.ConversationID)
-		sessionTraceID = hashAffinityString(responsesAffinityStoreKey(apiKeyID, key))[:32]
-	}
-	// Codex can retry with full input and no previous_response_id. A client
-	// thread is a log hint only. It must never pin a route or block failover.
-	if sessionTraceID == "" && state.ClientThreadID != "" {
-		key := fmt.Sprintf("group=%d|model=%s|client-thread=%s", group.ID, requestModel, state.ClientThreadID)
-		sessionTraceID = hashAffinityString(responsesAffinityStoreKey(apiKeyID, key))[:32]
-	}
-	if sessionTraceID == "" {
-		sessionTraceID = strings.ToLower(rand.Text())
-	}
-
 	return &responsesStatefulRequestContext{
 		Mode:                 mode,
 		LookupKeys:           lookupKeys,
 		SelectedLookupKey:    selectedLookupKey,
 		PinnedRoute:          pinnedRoute,
 		HasContinuationState: hasContinuationState,
-		SessionTraceID:       sessionTraceID,
 		apiKeyID:             apiKeyID,
 	}
 }
@@ -148,9 +131,6 @@ func (c *responsesStatefulRequestContext) ObserveLookupKey(key string) {
 	if c.liveRoute != nil {
 		rememberResponsesAffinityRoute(c.apiKeyID, []string{key}, *c.liveRoute)
 	}
-	if c.SessionTraceID != "" {
-		sessionTraces.remember(c.apiKeyID, key, c.SessionTraceID)
-	}
 }
 
 func (c *responsesStatefulRequestContext) AllLookupKeys() []string {
@@ -165,8 +145,8 @@ func (c *responsesStatefulRequestContext) AllLookupKeys() []string {
 	return compactStrings(merged)
 }
 
-func observeResponsesAffinityFromPayload(groupID int, requestModel string, ctx *responsesStatefulRequestContext, payload []byte) {
-	if ctx == nil || len(payload) == 0 {
+func observeResponsesAffinityFromPayload(groupID int, requestModel string, ctx responsesObserver, payload []byte) {
+	if len(payload) == 0 {
 		return
 	}
 
@@ -183,8 +163,8 @@ func observeResponsesAffinityFromPayload(groupID int, requestModel string, ctx *
 	observeResponsesAffinityFromObject(groupID, requestModel, ctx, obj)
 }
 
-func observeResponsesAffinityFromInternalResponse(groupID int, requestModel string, ctx *responsesStatefulRequestContext, resp *transformerModel.InternalLLMResponse) {
-	if ctx == nil || resp == nil {
+func observeResponsesAffinityFromInternalResponse(groupID int, requestModel string, ctx responsesObserver, resp *transformerModel.InternalLLMResponse) {
+	if resp == nil {
 		return
 	}
 	if strings.TrimSpace(resp.ID) != "" {
@@ -200,8 +180,8 @@ func observeResponsesAffinityFromInternalResponse(groupID int, requestModel stri
 	}
 }
 
-func observeResponsesAffinityFromObject(groupID int, requestModel string, ctx *responsesStatefulRequestContext, obj map[string]any) {
-	if obj == nil || ctx == nil {
+func observeResponsesAffinityFromObject(groupID int, requestModel string, ctx responsesObserver, obj map[string]any) {
+	if obj == nil {
 		return
 	}
 

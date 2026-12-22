@@ -163,9 +163,9 @@ func HandleResponsesWebsocket(c *gin.Context) {
 	defer release()
 	metrics.releaseGeneration = release
 
-	responsesStateful := buildResponsesStatefulRequestContext(group, apiKeyID, requestModel, internalRequest)
+	responsesStateful, traceID := buildResponsesContexts(group, apiKeyID, requestModel, internalRequest)
+	metrics.SessionTraceID = websocketTraceID(traceID)
 	if responsesStateful != nil {
-		metrics.SessionTraceID = responsesStateful.SessionTraceID
 		metrics.RecordExecutionTrace(fmt.Sprintf("ws_stateful_route: enabled=%t pinned=%t protection=%s", responsesStateful.Enabled(), responsesStateful.HasPinnedRoute(), responsesStateful.ProtectionReason()))
 	}
 
@@ -246,7 +246,8 @@ func HandleResponsesWebsocket(c *gin.Context) {
 		}
 		m.releaseGeneration = release
 		m.ClientIP = metrics.ClientIP
-		m.SessionTraceID = metrics.SessionTraceID
+		state := parseResponsesRequestState(body)
+		m.SessionTraceID = websocketTraceID(state.traceID(apiKeyID, group.ID, name, state.lookupKeys(group.ID, name)))
 		m.setMediaRequest(c.Request, "websocket")
 		m.archiveMediaWebSocket()
 		if media {

@@ -76,6 +76,9 @@ func (t *wsTurns) add(payload []byte, m *RelayMetrics) {
 		stop := m.track("websocket", t.cancel)
 		runtimeRequests.Lock()
 		m.live.Connection = t.connection
+		if socket := runtimeRequests.rows[t.connection]; socket != nil {
+			socket.Session = m.SessionTraceID
+		}
 		runtimeRequests.Unlock()
 		m.routeLive(t.session.channel.ID, t.session.channel.Name, t.session.upstreamModel)
 		release := turn.release
@@ -118,9 +121,7 @@ func (t *wsTurns) observe(kind int, p []byte) {
 			}
 		}
 		now := time.Now()
-		if t.session.responsesStateful != nil {
-			observeResponsesAffinityFromPayload(t.session.groupID, m.RequestModel, t.session.responsesStateful, p)
-		}
+		observeResponsesAffinityFromPayload(t.session.groupID, m.RequestModel, responsesObserver{t.session.responsesStateful, m}, p)
 		archiveMediaMessage(m.mediaResponseArchive, kind, p)
 		if strings.HasPrefix(e.Type, "response.image_generation_call.") {
 			m.skipBodyCapture.Store(true)

@@ -58,7 +58,7 @@ func newConversationTrace(apiKeyID, groupID int, requestModel string, req *model
 		return nil
 	}
 	switch req.RawAPIFormat {
-	case model.APIFormatOpenAIChatCompletion, model.APIFormatAnthropicMessage, model.APIFormatOpenAICompletions:
+	case model.APIFormatOpenAIChatCompletion, model.APIFormatAnthropicMessage, model.APIFormatOpenAICompletions, model.APIFormatOpenAIResponse:
 	default:
 		return nil
 	}

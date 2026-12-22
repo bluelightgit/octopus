@@ -74,7 +74,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	log.Infof("protocol routing for model %s: %s", requestModel, protocolRoutePlanSummary(protocolPlan))
 
 	routeAffinityMode := group.GetRouteAffinityMode()
-	responsesStateful := buildResponsesStatefulRequestContext(group, apiKeyID, requestModel, internalRequest)
+	responsesStateful, responsesTraceID := buildResponsesContexts(group, apiKeyID, requestModel, internalRequest)
 	conversationAffinity := buildConversationAffinityRequestContext(group, apiKeyID, requestModel, internalRequest)
 
 	iterOpts := balancer.IteratorOptions{}
@@ -111,9 +111,10 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	metrics := newRelayMetrics(apiKeyID, requestModel, internalRequest, usesMedia)
 	metrics.ClientIP = c.ClientIP()
 	trace := newConversationTrace(apiKeyID, group.ID, requestModel, internalRequest)
-	if responsesStateful != nil {
-		metrics.SessionTraceID = responsesStateful.SessionTraceID
-	} else if trace != nil {
+	if trace != nil {
+		if responsesTraceID != "" {
+			trace.id = responsesTraceID
+		}
 		metrics.SessionTraceID = trace.id
 	}
 	protocol := "http"
@@ -1520,7 +1521,10 @@ func formatSSEEventString(eventType string, data string) []byte {
 }
 
 func (ra *relayAttempt) observeResponsesAffinityPayload(payload []byte) {
-	if ra != nil && ra.metrics != nil && ra.channel != nil && ra.channel.Type == outbound.OutboundTypeOpenAIResponse && ra.internalRequest.RawAPIFormat == model.APIFormatOpenAIResponse && ra.metrics.ResponseID == "" && ra.iter != nil {
+	if ra == nil || ra.internalRequest == nil || ra.internalRequest.RawAPIFormat != model.APIFormatOpenAIResponse || len(payload) == 0 {
+		return
+	}
+	if ra.metrics != nil && ra.channel != nil && ra.channel.Type == outbound.OutboundTypeOpenAIResponse && ra.metrics.ResponseID == "" && ra.iter != nil {
 		var obj struct {
 			ID       string
 			Response struct{ ID string }
@@ -1535,10 +1539,7 @@ func (ra *relayAttempt) observeResponsesAffinityPayload(payload []byte) {
 			}
 		}
 	}
-	if ra == nil || ra.responsesStateful == nil || len(payload) == 0 {
-		return
-	}
-	observeResponsesAffinityFromPayload(ra.groupID, ra.requestModel, ra.responsesStateful, payload)
+	observeResponsesAffinityFromPayload(ra.groupID, ra.requestModel, responsesObserver{ra.responsesStateful, ra.metrics}, payload)
 }
 
 // transformStreamData 转换流式数据
@@ -1643,8 +1644,8 @@ func (ra *relayAttempt) handleResponse(ctx context.Context, response *http.Respo
 		return fmt.Errorf("failed to transform outbound response: %w", err)
 	}
 
-	if internalResponse != nil {
-		observeResponsesAffinityFromInternalResponse(ra.groupID, ra.requestModel, ra.responsesStateful, internalResponse)
+	if internalResponse != nil && ra.internalRequest.RawAPIFormat == model.APIFormatOpenAIResponse {
+		observeResponsesAffinityFromInternalResponse(ra.groupID, ra.requestModel, responsesObserver{ra.responsesStateful, ra.metrics}, internalResponse)
 	}
 	inResponse, err := ra.inAdapter.TransformResponse(ctx, internalResponse)
 	if err != nil {

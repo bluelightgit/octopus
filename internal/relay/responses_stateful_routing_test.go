@@ -111,11 +111,11 @@ func TestResponsesClientThreadCorrelatesRetriesWithoutPinning(t *testing.T) {
 			RawAPIFormat: transformerModel.APIFormatOpenAIResponse,
 			RawRequest:   []byte(`{"client_metadata":{"thread_id":"` + thread + `","turn_id":"` + turn + `"}}`),
 		}
-		state := buildResponsesStatefulRequestContext(group, key, model, req)
-		if state == nil || state.SessionTraceID == "" || state.HasPinnedRoute() || state.BlocksCrossRouteFailover() || len(state.AllLookupKeys()) != 0 {
+		state, traceID := buildResponsesContexts(group, key, model, req)
+		if state == nil || traceID == "" || state.HasPinnedRoute() || state.BlocksCrossRouteFailover() || len(state.AllLookupKeys()) != 0 {
 			t.Fatalf("thread metadata should only affect tracing: %+v", state)
 		}
-		return state.SessionTraceID
+		return traceID
 	}
 	first := trace(11, "m", "thread", "a")
 	if first != trace(11, "m", "thread", "a") || first != trace(11, "m", "thread", "b") {
