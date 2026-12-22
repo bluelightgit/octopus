@@ -46,7 +46,8 @@ func TestResponsesTraceWithoutRouteAffinity(t *testing.T) {
 			if _, _, err := conn.ReadMessage(); err != nil {
 				return
 			}
-			_ = conn.WriteJSON(gin.H{"type": "response.completed", "response": gin.H{"id": id, "object": "response", "status": "completed", "output": []any{}}})
+			// A minimal compatible frame can omit the response object type.
+			_ = conn.WriteJSON(gin.H{"type": "response.completed", "response": gin.H{"id": id, "status": "completed", "output": []any{}}})
 		}
 	}))
 	defer upstream.Close()

@@ -61,7 +61,11 @@ type responsesObserver struct {
 
 func (o responsesObserver) ObserveLookupKey(key string) {
 	o.route.ObserveLookupKey(key)
-	if m := o.metrics; m != nil && m.SessionTraceID != "" {
+	o.metrics.rememberResponseTrace(key)
+}
+
+func (m *RelayMetrics) rememberResponseTrace(key string) {
+	if m != nil && m.SessionTraceID != "" {
 		sessionTraces.remember(m.APIKeyID, hashAffinityString(key), m.SessionTraceID)
 	}
 }

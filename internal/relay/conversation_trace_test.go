@@ -79,6 +79,12 @@ func TestConversationTraceConcurrentIdenticalExchanges(t *testing.T) {
 		}
 		seen[id] = true
 	}
+	reply := traceText("assistant", "a distinct reply")
+	later.rememberResponse(traceReply(reply))
+	follow := traceChat(name, user, answer, traceText("user", "next"), reply, traceText("user", "now what?"))
+	if follow.id != later.id {
+		t.Fatal("a unique longer exchange should disambiguate a shared opening")
+	}
 }
 
 func TestSessionTraceExpiryAndCapacity(t *testing.T) {

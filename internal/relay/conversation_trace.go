@@ -69,7 +69,7 @@ func newConversationTrace(apiKeyID, groupID int, requestModel string, req *model
 	}
 	t.scope = sha256.Sum256([]byte(fmt.Sprintf("%d/%s/%s", groupID, req.RawAPIFormat, requestModel)))
 	t.prefix = t.scope
-	var hints []string
+	var tools, prefixes []string
 	var recent string
 	for _, message := range req.Messages {
 		m := traceMessage(message)
@@ -77,17 +77,17 @@ func newConversationTrace(apiKeyID, groupID int, requestModel string, req *model
 		// A client-provided assistant tool call is not evidence by itself.
 		// Only a result referencing a previously observed tool ID qualifies.
 		if m.Role == "tool" && m.ToolCallID != "" {
-			hints = append(hints, t.toolKey(m.ToolCallID))
+			tools = append(tools, t.toolKey(m.ToolCallID))
 		}
 		if t.hasInput && m.Role == "assistant" && isSubstantiveConversationMessage(m) {
-			hints = append(hints, t.prefix.key("prefix"))
+			prefixes = append(prefixes, t.prefix.key("prefix"))
 			recent = t.recentKey()
 		}
 	}
 	// Tool results and exact history must agree. Try the last two complete
 	// turns only if neither strong signal was known (e.g. a sliding window).
 	var known bool
-	t.id, known = sessionTraces.resolve(apiKeyID, hints)
+	t.id, known = sessionTraces.resolve(apiKeyID, tools, prefixes...)
 	if !known && recent != "" {
 		t.id, _ = sessionTraces.resolve(apiKeyID, []string{recent})
 	}
@@ -127,6 +127,7 @@ func (t *conversationTrace) append(m canonicalConversationMessage) {
 		if t.answered {
 			t.previous = t.current
 		}
+		t.answered = false
 		t.current = traceDigest{}
 		if substantive {
 			t.current = t.scope

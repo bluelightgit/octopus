@@ -34,31 +34,47 @@ var sessionTraces = sessionTraceCache{entries: make(map[sessionTraceKey]*list.El
 
 // resolve reports whether any hint was known. A known but ambiguous result
 // must not fall back to weaker evidence (e.g. the same last two turns).
-func (c *sessionTraceCache) resolve(apiKeyID int, hints []string) (string, bool) {
-	if len(hints) == 0 {
+func (c *sessionTraceCache) resolve(apiKeyID int, hints []string, prefixes ...string) (string, bool) {
+	if len(hints) == 0 && len(prefixes) == 0 {
 		return "", false
 	}
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var match string
-	for _, hint := range hints {
+	find := func(hint string) (string, bool) {
 		key := sessionTraceKey{apiKeyID: apiKeyID, hint: hint}
 		element := c.entries[key]
 		if element == nil {
-			continue
+			return "", false
 		}
 		entry := element.Value.(sessionTraceEntry)
 		if now.Sub(entry.seenAt) > sessionTraceTTL {
 			c.use.Remove(element)
 			delete(c.entries, key)
-			continue
+			return "", false
 		}
-		if entry.traceID == "" || match != "" && match != entry.traceID {
-			return "", true
-		}
-		match = entry.traceID
 		c.use.MoveToFront(element)
+		return entry.traceID, true
+	}
+	// Prefixes are nested, so only the longest known one counts. Two chats
+	// with identical greetings can become distinguishable on later turns.
+	var match string
+	for i := len(prefixes) - 1; i >= 0; i-- {
+		if id, ok := find(prefixes[i]); ok {
+			if id == "" {
+				return "", true
+			}
+			match = id
+			break
+		}
+	}
+	for _, hint := range hints {
+		if id, ok := find(hint); ok {
+			if id == "" || match != "" && match != id {
+				return "", true
+			}
+			match = id
+		}
 	}
 	return match, match != ""
 }

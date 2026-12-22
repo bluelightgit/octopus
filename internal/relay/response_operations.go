@@ -33,6 +33,9 @@ func (m *RelayMetrics) bindResponse(groupID int, route affinityRoute, name, id s
 		return
 	}
 	m.ResponseID = id
+	// Some compatible upstreams emit response.id without object="response".
+	// The validated binding still identifies a turn without adding route keys.
+	m.rememberResponseTrace(responsesAffinityKeyForResponseID(groupID, m.RequestModel, id))
 	if m.live != nil {
 		runtimeRequests.Lock()
 		m.live.Response = id
